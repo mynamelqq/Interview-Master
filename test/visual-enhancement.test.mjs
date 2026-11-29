@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
 
 test("batch visual scans skip completed topics unless explicitly selected for rescan", () => {
   assert.equal(shouldSkipVisualScan("library", true, false), true);
@@ -58,4 +58,19 @@ test("image requests match the selected API protocol", () => {
 test("downloaded visual must have a PNG signature before upload", () => {
   assert.equal(isPng(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])), true);
   assert.equal(isPng(new Uint8Array([60, 104, 116, 109, 108, 62])), false);
+});
+
+test("simulated image payloads identify supported formats and preserve upstream errors", () => {
+  assert.deepEqual(detectImageFormat(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])), { extension: "png", contentType: "image/png" });
+  assert.deepEqual(detectImageFormat(new Uint8Array([255, 216, 255, 0])), { extension: "jpg", contentType: "image/jpeg" });
+  assert.deepEqual(detectImageFormat(new TextEncoder().encode("RIFFxxxxWEBPVP8 ")), { extension: "webp", contentType: "image/webp" });
+  assert.deepEqual(detectImageFormat(new TextEncoder().encode("GIF89a")), { extension: "gif", contentType: "image/gif" });
+  assert.deepEqual(detectImageFormat(new TextEncoder().encode('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg">')), { extension: "svg", contentType: "image/svg+xml" });
+  assert.equal(detectImageFormat(new TextEncoder().encode('{"error":{"message":"当前服务拥挤"}}')), null);
+  assert.equal(imagePayloadError({ error: { type: "upstream_error", message: "当前服务拥挤" } }), "当前服务拥挤");
+  assert.equal(imageBase64({ data: [{ b64_json: "data:image/jpeg;base64,/9j/2Q==" }] }), "/9j/2Q==");
+  assert.equal(imageBase64({ output: { choices: [{ message: { content: [{ image: "data:image/png;base64,iVBORw0KGgo=" }] } }] } }), "iVBORw0KGgo=");
+  assert.match(imageResponseDiagnostic(new TextEncoder().encode('{"error":{"message":"服务拥挤"}}')), /服务拥挤/);
+  assert.match(imageResponseDiagnostic(new TextEncoder().encode("<html>gateway error</html>"), "text/html"), /HTML/);
+  assert.match(imageResponseDiagnostic(new TextEncoder().encode("oops"), "text/plain"), /响应开头/);
 });

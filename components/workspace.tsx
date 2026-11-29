@@ -36,6 +36,17 @@ import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
 
 type View = "home" | "library" | "favorites" | "notes" | "drafts" | "create" | "reader" | "browse" | "profile";
+const VIEW_TITLES: Record<View, string> = {
+  home: "学习首页",
+  library: "我的知识库",
+  favorites: "我的收藏",
+  notes: "我的笔记",
+  drafts: "草稿箱",
+  create: "AI 创建专题",
+  reader: "专题阅读",
+  browse: "随便看看",
+  profile: "我的数据",
+};
 type PointsLoad = { topicId: string | null; status: "idle" | "loading" | "loaded" | "error" };
 type RetryAllProgress = { attempted: number; total: number; started: number; rejected: number; running: boolean; message?: string };
 type TopicInsight = { pointCount: number; verifiedCount: number; ratedCount: number; masteredCount: number; weakCount: number; viewedCount: number; lastViewedAt: string | null; lastReviewedAt: string | null };
@@ -602,7 +613,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
 
   const selected = topics.find(topic => topic.id === selectedId);
   useEffect(() => {
-    document.title = view === "reader" && selected?.title ? selected.title : "Interview Master — AI 技术面试知识库";
+    document.title = view === "reader" && selected?.title
+      ? selected.title
+      : `${VIEW_TITLES[view]} · Interview Master`;
   }, [view, selected?.title]);
   const effectiveReaderReturnView = readerReturnView === "library" && selected?.status === "draft" ? "drafts" : readerReturnView;
   const publishedTopics = topics.filter(topic => topic.status === "published");

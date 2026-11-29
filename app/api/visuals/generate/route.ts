@@ -1,5 +1,5 @@
 import { visualAdmin } from "@/lib/visual-auth";
-import { imageBase64, imageGenerationBody, imageGenerationEndpoint, imageResultUrl, isDashscopeImageEndpoint, isPng } from "@/lib/visual-enhancement";
+import { detectImageFormat, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint } from "@/lib/visual-enhancement";
 import { after } from "next/server";
 
 export const maxDuration = 300;
@@ -53,6 +53,8 @@ export async function POST(request: Request) {
         const detail = typeof upstreamError?.message === "string" ? upstreamError.message : typeof payload.message === "string" ? payload.message : typeof payload.code === "string" ? payload.code : responseText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
         throw new Error(`图片生成失败（${response.status}）：${detail.slice(0, 250) || "上游未返回错误详情"}`);
       }
+      const payloadError = imagePayloadError(payload);
+      if (payloadError) throw new Error(`图片生成失败：${payloadError.slice(0, 250)}`);
       const encoded = imageBase64(payload);
       let data: Uint8Array;
       if (encoded) {
@@ -62,12 +64,16 @@ export async function POST(request: Request) {
         const imageUrl = imageResultUrl(payload);
         const download = await fetch(imageUrl, { signal: AbortSignal.timeout(30000), redirect: "error" });
         if (!download.ok) throw new Error(`下载生成图片失败（${download.status}）`);
-        data = new Uint8Array(await download.arrayBuffer());
+        const downloadData = new Uint8Array(await download.arrayBuffer());
+        if (downloadData.length > 10 * 1024 * 1024) throw new Error("生成图片超过 10 MB");
+        if (!detectImageFormat(downloadData)) throw new Error(imageResponseDiagnostic(downloadData, download.headers.get("content-type") || ""));
+        data = downloadData;
       }
       if (!data.length || data.length > 10 * 1024 * 1024) throw new Error("生成图片为空或超过 10 MB");
-      if (!isPng(data)) throw new Error("生成服务返回的文件不是 PNG 图片");
-      const path = `${visual.knowledge_point_id}/${visual.id}-${crypto.randomUUID()}.png`;
-      const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: "image/png", upsert: false });
+      const format = detectImageFormat(data);
+      if (!format) throw new Error(imageResponseDiagnostic(data));
+      const path = `${visual.knowledge_point_id}/${visual.id}-${crypto.randomUUID()}.${format.extension}`;
+      const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: format.contentType, upsert: false });
       if (uploadError) throw new Error(`保存图片失败：${uploadError.message}`);
       const { error: saveError } = await db.from("knowledge_point_visuals").update({ storage_path: path, generation_status: "completed", generation_error: null, status: "approved", updated_at: new Date().toISOString() }).eq("id", visual.id);
       if (saveError) {

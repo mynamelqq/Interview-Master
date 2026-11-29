@@ -75,9 +75,48 @@ export function imageGenerationBody(model: string, prompt: string, dashscope: bo
 }
 
 export function imageBase64(data: unknown): string | null {
-  const root = data as { data?: { b64_json?: unknown }[] };
-  const value = root?.data?.[0]?.b64_json;
-  return typeof value === "string" && value.length > 0 ? value : null;
+  const root = data as { data?: { b64_json?: unknown }[]; output?: { choices?: { message?: { content?: { b64_json?: unknown; image?: unknown }[] } }[] } };
+  const value = root?.data?.[0]?.b64_json ?? root?.output?.choices?.[0]?.message?.content?.find(item => typeof item.b64_json === "string" || typeof item.image === "string")?.b64_json;
+  const candidate = typeof value === "string" ? value : root?.output?.choices?.[0]?.message?.content?.find(item => typeof item.image === "string")?.image;
+  if (typeof candidate !== "string" || !candidate) return null;
+  const match = candidate.match(/^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,([\s\S]+)$/i);
+  return (match?.[1] || candidate).replace(/\s/g, "") || null;
+}
+
+export function imageResponseDiagnostic(data: Uint8Array, contentType = ""): string {
+  const text = new TextDecoder().decode(data.subarray(0, 512)).replace(/\s+/g, " ").trim();
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    const error = imagePayloadError(parsed);
+    if (error) return `上游返回错误：${error.slice(0, 220)}`;
+    return "上游返回 JSON，但没有图片数据或下载地址";
+  } catch { /* Binary image or text response. */ }
+  if (/text\/html/i.test(contentType) || /^<!doctype html|^<html/i.test(text)) return "下载地址返回了 HTML 页面，不是图片文件";
+  if (/json/i.test(contentType)) return "下载地址返回了 JSON，不是图片文件";
+  return `图片格式无法识别（Content-Type: ${contentType || "未知"}；响应开头：${text.slice(0, 100) || "空响应"}）`;
+}
+
+export function imagePayloadError(data: unknown): string | null {
+  const root = data as { error?: unknown; message?: unknown; code?: unknown };
+  if (root?.error && typeof root.error === "object") {
+    const error = root.error as { message?: unknown; code?: unknown };
+    if (typeof error.message === "string") return error.message;
+    if (typeof error.code === "string") return error.code;
+  }
+  if (typeof root?.message === "string") return root.message;
+  if (typeof root?.code === "string") return root.code;
+  return null;
+}
+
+export function detectImageFormat(data: Uint8Array): { extension: "png" | "jpg" | "webp" | "gif" | "svg"; contentType: string } | null {
+  const starts = (...bytes: number[]) => bytes.every((byte, index) => data[index] === byte);
+  if (starts(137, 80, 78, 71, 13, 10, 26, 10)) return { extension: "png", contentType: "image/png" };
+  if (starts(255, 216, 255)) return { extension: "jpg", contentType: "image/jpeg" };
+  if (starts(82, 73, 70, 70) && [87, 69, 66, 80].every((byte, index) => data[index + 8] === byte)) return { extension: "webp", contentType: "image/webp" };
+  if (starts(71, 73, 70, 56, 55, 97) || starts(71, 73, 70, 56, 57, 97)) return { extension: "gif", contentType: "image/gif" };
+  const prefix = new TextDecoder().decode(data.subarray(0, 512)).replace(/^\uFEFF?\s*/, "");
+  if (/<svg(?:\s|>)/i.test(prefix)) return { extension: "svg", contentType: "image/svg+xml" };
+  return null;
 }
 
 export function imageResultUrl(data: unknown): string {
@@ -92,8 +131,7 @@ export function imageResultUrl(data: unknown): string {
 }
 
 export function isPng(data: Uint8Array): boolean {
-  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-  return data.length >= signature.length && signature.every((byte, index) => data[index] === byte);
+  return detectImageFormat(data)?.extension === "png";
 }
 
 export function normalizeVisualSuggestions(data: unknown, pointIds: Set<string>): VisualSuggestion[] {
