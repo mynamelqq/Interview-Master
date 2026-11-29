@@ -4,8 +4,8 @@
   min-width: 0;
   box-sizing: border-box;
   overflow: hidden;
-  margin: 26px 0;
-  padding: 14px 18px 10px;
+  margin: 20px 0;
+  padding: 10px 12px 6px;
   border: 1px solid #e8e8eb;
   border-left: 1px solid #e8e8eb;
   border-radius: 8px;
@@ -47,7 +47,7 @@
 .mermaid-expand:focus-visible { outline: 2px solid #8eb4e7; outline-offset: 3px; border-radius: 2px; }
 .mermaid-expand span { font-size: 14px; line-height: 1; }
 
-.mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; max-height: min(680px, 72vh); overflow: auto; padding: 16px 0; scrollbar-color: #b7c6d9 transparent; }
+.mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; max-height: min(680px, 72vh); overflow: auto; padding: 4px 0; scrollbar-color: #b7c6d9 transparent; }
 .mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; }
 .mermaid-svg svg { display: block; flex: none; width: auto; max-width: none !important; height: auto; }
 
@@ -81,8 +81,8 @@
 .mermaid-fallback pre { margin-top: 12px; white-space: pre; }
 
 @media (max-width: 760px) {
-  .mermaid-diagram { padding: 12px 12px 8px; }
-  .mermaid-viewport { padding: 9px 0 11px; }
+  .mermaid-diagram { padding: 8px 8px 6px; }
+  .mermaid-viewport { padding: 2px 0; }
   .mermaid-modal-toolbar { flex-wrap: wrap; gap: 8px; }
   .mermaid-modal-toolbar span { order: 2; flex-basis: 100%; }
   .mermaid-modal-toolbar button:first-of-type { margin-left: auto; }

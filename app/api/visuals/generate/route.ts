@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(imageGenerationBody(model, `${prompt}${architectureGuide}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。`, isDashscopeImageEndpoint(endpoint))),
+        body: JSON.stringify(imageGenerationBody(model, `${prompt}${architectureGuide}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。合理利用画布，主体内容尽量占据可用区域的 80%～90%，减少四周及底部的空白；保留节点、箭头和文字之间必要的间距。中文标签简短清晰、字号足够大，兼顾手机阅读。根据内容安排横向或纵向布局，不为填满画面添加装饰。`, isDashscopeImageEndpoint(endpoint))),
         signal: AbortSignal.timeout(240000),
       });
       const responseText = await response.text();
