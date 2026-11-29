@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { MarkdownContent } from "@/components/markdown-content";
 import { PointContent } from "@/components/point-content";
 import { PointVisuals } from "@/components/point-visuals";
@@ -30,7 +31,7 @@ const options = [
   { key: "width", label: "正文宽度", values: [["narrow", "窄"], ["standard", "标准"], ["wide", "宽"]] },
 ] as const;
 
-export function FocusReader({ topic, category, sections, points, visuals, notes, userId, initialPointId, preferences, onPreferencesChange, savedOffline, onToggleOffline, onOpenMenu, onBack, backLabel = "知识库", canGenerateAnswers, onGenerateAnswer, onExit }: {
+export function FocusReader({ topic, category, sections, points, visuals, notes, userId, initialPointId, preferences, onPreferencesChange, savedOffline, onToggleOffline, onOpenMenu, onBack, backLabel = "知识库", canGenerateAnswers, canManageVisuals, onGenerateAnswer, onExit }: {
   topic: Topic;
   category: string;
   sections: KnowledgePoint[];
@@ -47,6 +48,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
   onBack: () => void;
   backLabel?: string;
   canGenerateAnswers: boolean;
+  canManageVisuals: boolean;
   onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null>;
   onExit: (pointId: string | null) => void;
 }) {
@@ -193,7 +195,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
 
   return <div className={`focus-reader focus-size-${preferences.size} focus-leading-${preferences.leading} focus-bg-${preferences.background} focus-width-${preferences.width}`}>
     <header className="focus-header">
-      <div className="focus-header-inner"><button className="focus-menu" onClick={onOpenMenu} aria-label="打开侧栏">☰</button><button className="focus-back" onClick={onBack}>← <span>返回{backLabel}</span></button><span className="focus-breadcrumb">{category} / {topic.title}</span><div className="focus-tools">{topic.status === "published" && <button onClick={onToggleOffline} aria-pressed={savedOffline}>{savedOffline ? "已离线" : "存离线"}</button>}<button onClick={() => { setTocOpen(value => !value); setSettingsOpen(false); }} aria-expanded={tocOpen}>目录</button><button onClick={() => { setSettingsOpen(value => !value); setTocOpen(false); }} aria-expanded={settingsOpen}>阅读设置</button><button className="focus-exit" onClick={() => onExit(activeId)}>退出专注</button></div></div>
+      <div className="focus-header-inner"><button className="focus-menu" onClick={onOpenMenu} aria-label="打开侧栏">☰</button><button className="focus-back" onClick={onBack}>← <span>返回{backLabel}</span></button><span className="focus-breadcrumb">{category} / {topic.title}</span><div className="focus-tools">{topic.status === "published" && <button onClick={onToggleOffline} aria-pressed={savedOffline}>{savedOffline ? "已离线" : "存离线"}</button>}{canManageVisuals && <Link className="focus-visual-link" href={`/visuals?topic=${topic.id}`}>视觉增强</Link>}<button onClick={() => { setTocOpen(value => !value); setSettingsOpen(false); }} aria-expanded={tocOpen}>目录</button><button onClick={() => { setSettingsOpen(value => !value); setTocOpen(false); }} aria-expanded={settingsOpen}>阅读设置</button><button className="focus-exit" onClick={() => onExit(activeId)}>退出专注</button></div></div>
       <div className="focus-progress-track" role="progressbar" aria-label="阅读进度" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>
     </header>
 

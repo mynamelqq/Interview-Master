@@ -1,5 +1,9 @@
-.markdown .mermaid-diagram {
+.mermaid-diagram {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   margin: 26px 0;
   padding: 14px 18px 10px;
   border: 1px solid #e8e8eb;
@@ -9,7 +13,7 @@
   box-shadow: none;
 }
 
-.markdown .mermaid-heading {
+.mermaid-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -21,10 +25,10 @@
   line-height: 1.4;
 }
 
-.markdown .mermaid-heading-label { display: inline-flex; align-items: center; gap: 8px; }
-.markdown .mermaid-heading-mark { width: 7px; height: 7px; border: 1.5px solid #5e91cd; border-radius: 2px; transform: rotate(45deg); }
+.mermaid-heading-label { display: inline-flex; align-items: center; gap: 8px; }
+.mermaid-heading-mark { width: 7px; height: 7px; border: 1.5px solid #5e91cd; border-radius: 2px; transform: rotate(45deg); }
 
-.markdown .mermaid-expand {
+.mermaid-expand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -38,14 +42,14 @@
   padding: 4px 0 4px 8px;
 }
 
-.markdown .mermaid-expand:hover,
-.markdown .mermaid-expand:focus-visible { color: #292d33; }
-.markdown .mermaid-expand:focus-visible { outline: 2px solid #8eb4e7; outline-offset: 3px; border-radius: 2px; }
-.markdown .mermaid-expand span { font-size: 14px; line-height: 1; }
+.mermaid-expand:hover,
+.mermaid-expand:focus-visible { color: #292d33; }
+.mermaid-expand:focus-visible { outline: 2px solid #8eb4e7; outline-offset: 3px; border-radius: 2px; }
+.mermaid-expand span { font-size: 14px; line-height: 1; }
 
-.markdown .mermaid-viewport { min-width: 0; max-height: min(460px, 56vh); overflow: auto; padding: 16px 0; scrollbar-color: #b7c6d9 transparent; }
-.markdown .mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; }
-.markdown .mermaid-svg svg { display: block; flex: none; width: auto; max-width: none !important; height: auto; }
+.mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; max-height: min(460px, 56vh); overflow: auto; padding: 16px 0; scrollbar-color: #b7c6d9 transparent; }
+.mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; }
+.mermaid-svg svg { display: block; flex: none; width: auto; max-width: none !important; height: auto; }
 
 .mermaid-modal { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #f5f7fa; color: #243249; }
 .mermaid-modal-toolbar { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px clamp(16px, 3vw, 40px); border-bottom: 1px solid #dce4ef; background: #fff; }
@@ -61,24 +65,24 @@
 .mermaid-modal-viewport.is-actual-size .mermaid-modal-svg { width: max-content; max-width: none; max-height: none; margin: auto; }
 .mermaid-modal-viewport.is-actual-size svg { max-width: none !important; max-height: none; }
 
-.markdown .mermaid-svg .nodeLabel p { margin: 0; line-height: 1.65; font-weight: 500; }
-.markdown .mermaid-svg svg .node rect { rx: 6px; ry: 6px; filter: none !important; }
-.markdown .mermaid-svg svg .node polygon,
-.markdown .mermaid-svg svg .node circle,
-.markdown .mermaid-svg svg .node ellipse { filter: none !important; }
+.mermaid-svg .nodeLabel p { margin: 0; line-height: 1.65; font-weight: 500; }
+.mermaid-svg svg .node rect { rx: 6px; ry: 6px; filter: none !important; }
+.mermaid-svg svg .node polygon,
+.mermaid-svg svg .node circle,
+.mermaid-svg svg .node ellipse { filter: none !important; }
 
-.markdown .mermaid-loading,
-.markdown .mermaid-fallback > p { color: #64748b; font-size: 14px; }
+.mermaid-loading,
+.mermaid-fallback > p { color: #64748b; font-size: 14px; }
 
-.markdown .mermaid-diagram details { padding-top: 7px; border-top: 1px solid #e9eef5; color: #85858d; font-size: 12px; line-height: 1.5; }
-.markdown .mermaid-diagram summary { cursor: pointer; width: fit-content; padding: 3px 0; }
-.markdown .mermaid-diagram summary:hover { color: #292d33; }
-.markdown .mermaid-diagram pre,
-.markdown .mermaid-fallback pre { margin-top: 12px; white-space: pre; }
+.mermaid-diagram details { padding-top: 7px; border-top: 1px solid #e9eef5; color: #85858d; font-size: 12px; line-height: 1.5; }
+.mermaid-diagram summary { cursor: pointer; width: fit-content; padding: 3px 0; }
+.mermaid-diagram summary:hover { color: #292d33; }
+.mermaid-diagram pre,
+.mermaid-fallback pre { margin-top: 12px; white-space: pre; }
 
 @media (max-width: 760px) {
-  .markdown .mermaid-diagram { padding: 12px 12px 8px; }
-  .markdown .mermaid-viewport { padding: 9px 0 11px; }
+  .mermaid-diagram { padding: 12px 12px 8px; }
+  .mermaid-viewport { padding: 9px 0 11px; }
   .mermaid-modal-toolbar { flex-wrap: wrap; gap: 8px; }
   .mermaid-modal-toolbar span { order: 2; flex-basis: 100%; }
   .mermaid-modal-toolbar button:first-of-type { margin-left: auto; }

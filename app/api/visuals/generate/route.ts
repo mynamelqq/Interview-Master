@@ -26,6 +26,9 @@ export async function POST(request: Request) {
   if (!key || !base && !endpointUrl) return Response.json({ error: "请先配置 AI_IMAGE_API_KEY，以及 AI_IMAGE_URL 或 AI_IMAGE_BASE_URL" }, { status: 503 });
   const prompt = (body.prompt || visual.source_content).trim();
   if (!prompt) return Response.json({ error: "请先填写图片描述" }, { status: 400 });
+  const architectureGuide = /架构|内存区域|组成|层级|模块关系/.test(`${visual.title} ${prompt}`)
+    ? "\n这是技术架构讲解图：用清楚的分区和容器表达层级，模块名称放在对应区域内，连接线与箭头标明方向；重要与次要结构有视觉层次。让初学者先看懂整体，再读局部，不要堆叠流程框或装饰元素。"
+    : "";
   const { data: imageJob, error: jobError } = await db.from("visual_enhancement_jobs").insert({ user_id: access.userId, topic_id: visual.topic_id, visual_id: visual.id, scan_mode: "image", status: "running" }).select("id").single();
   if (jobError || !imageJob) return Response.json({ error: jobError?.message || "创建图片任务失败" }, { status: 503 });
   const { data: started, error: startError } = await db.from("knowledge_point_visuals").update({ generation_status: "running", generation_error: null, source_content: prompt, updated_at: new Date().toISOString() }).eq("id", visual.id).neq("generation_status", "running").select("id").maybeSingle();
@@ -39,7 +42,7 @@ export async function POST(request: Request) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(imageGenerationBody(model, `${prompt}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。`, isDashscopeImageEndpoint(endpoint))),
+        body: JSON.stringify(imageGenerationBody(model, `${prompt}${architectureGuide}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。`, isDashscopeImageEndpoint(endpoint))),
         signal: AbortSignal.timeout(240000),
       });
       const responseText = await response.text();

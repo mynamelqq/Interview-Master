@@ -15,7 +15,7 @@ async function analyze(topic: string, chapter: string, points: ScanPoint[], exis
   const endpoint = `${base.replace(/\/$/, "")}/chat/completions`;
   const requestBody = JSON.stringify({ model, response_format: { type: "json_object" }, messages: [
     { role: "system", content: "你是技术面试知识图解编辑。按章节理解整体结构和知识点之间的关系，只提出能明显降低理解难度的图示。重点检查结构、执行流程、时序、状态变化和关键对比；已有图示只在缺少不同且必要的视角时补充。一个知识点本轮最多一条建议，纯定义或现有解释足够清楚时不建议。严格返回 JSON。" },
-    { role: "user", content: `专题：${topic}；章节：${chapter}。模式：${mermaidOnly ? "只优化已有 Mermaid，只有原图存在明显理解障碍时提出替换建议，replaces_mermaid=true" : "分析章节总览、知识点机制和跨知识点关系；流程优先 mermaid，复杂结构可用 image，对比优先 table"}。已有图示仅提供描述，请勿假设看到了图片。不要重复已有图示的主题和信息，不要为增加数量而补图。分数 complexity、relationships、benefit 均为 0-5；仅当 benefit 至少 4 且优先级至少 3.5 时建议。没有合适内容返回 {"suggestions":[]}。返回 {"suggestions":[{"point_id":"原始 ID","visual_type":"mermaid|image|table","title":"标题","caption":"一行图注","rationale":"解决的具体理解困难及与已有图示的区别","prompt":"详细中文图像描述或 Mermaid 源码或 Markdown 表格","complexity":4,"relationships":4,"benefit":5,"replaces_mermaid":false}]}。章节总览图关联到最能代表该机制的知识点。图片描述应写清组件、层级、数据流、箭头含义、关键标签及边界条件；手绘讲解风、浅色纸张、字迹清晰，不添加正文没有的机制。知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), mermaid: extractMermaid(point.content_md || "").slice(0, 2), existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
+    { role: "user", content: `专题：${topic}；章节：${chapter}。模式：${mermaidOnly ? "只优化已有 Mermaid，只有原图存在明显理解障碍时提出替换建议，replaces_mermaid=true" : "分析章节总览、知识点机制和跨知识点关系。空间布局、组成层级、模块职责和连接关系优先建议 image 架构图，例如 JVM 运行时数据区、MySQL 服务与存储架构；简单线性流程或时序才用 mermaid，对比用 table。不要把有层级和空间关系的架构硬画成 Mermaid"}。已有图示仅提供描述，请勿假设看到了图片。不要重复已有图示的主题和信息，不要为增加数量而补图。分数 complexity、relationships、benefit 均为 0-5；仅当 benefit 至少 4 且优先级至少 3.5 时建议。没有合适内容返回 {"suggestions":[]}。返回 {"suggestions":[{"point_id":"原始 ID","visual_type":"mermaid|image|table","title":"标题","caption":"一行图注","rationale":"解决的具体理解困难及与已有图示的区别","prompt":"详细中文图像描述或 Mermaid 源码或 Markdown 表格","complexity":4,"relationships":4,"benefit":5,"replaces_mermaid":false}]}。章节总览图关联到最能代表该机制的知识点。若建议架构图片，prompt 应明确画面分区与阅读顺序、每个模块的位置和职责、包含与连接关系、数据流方向、箭头含义及必要的中文标签；要求初学者能一眼看懂，不画纯装饰，不挤满文字。手绘讲解风、浅色纸张、字迹清晰，不添加正文没有的机制。知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), mermaid: extractMermaid(point.content_md || "").slice(0, 2), allowed_visual_type: existing.filter(visual => visual.knowledge_point_id === point.id).length >= 2 && !mermaidOnly ? "image" : "mermaid|image|table", existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
   ] });
   let response: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -81,9 +81,12 @@ export async function POST(request: Request) {
     if (existingError) throw new Error(`读取已有图示失败：${existingError.message}`);
     const visuals = (existing || []) as ExistingVisual[];
     const sections = (points || []).filter(point => !point.parent_id);
-    const eligible = (points || []).filter(point => point.parent_id && (body.mode === "mermaid"
-      ? extractMermaid(point.content_md || "").length > 0 && !visuals.some(visual => visual.knowledge_point_id === point.id && visual.replaces_mermaid)
-      : visuals.filter(visual => visual.knowledge_point_id === point.id).length < 2));
+    const eligible = (points || []).filter(point => {
+      if (!point.parent_id) return false;
+      const pointVisuals = visuals.filter(visual => visual.knowledge_point_id === point.id);
+      if (body.mode === "mermaid") return extractMermaid(point.content_md || "").length > 0 && !pointVisuals.some(visual => visual.replaces_mermaid);
+      return pointVisuals.length < 2 || pointVisuals.length === 2 && !pointVisuals.some(visual => visual.visual_type === "image");
+    });
     const groups = sections.map(section => ({ title: section.title, points: eligible.filter(point => point.parent_id === section.id) }));
     const ungrouped = eligible.filter(point => !sections.some(section => section.id === point.parent_id));
     if (ungrouped.length) groups.push({ title: "其他知识点", points: ungrouped });
@@ -97,6 +100,8 @@ export async function POST(request: Request) {
       const rows = suggestions.filter(item => {
         if (!isWorthVisualizing(item) || proposed.has(item.point_id)) return false;
         proposed.add(item.point_id);
+        const pointVisuals = visuals.filter(visual => visual.knowledge_point_id === item.point_id);
+        if (body.mode !== "mermaid" && pointVisuals.length >= 2 && (item.visual_type !== "image" || pointVisuals.some(visual => visual.visual_type === "image"))) return false;
         return !visuals.some(visual => visual.knowledge_point_id === item.point_id && visual.visual_type === item.visual_type && visual.title.trim().toLowerCase() === item.title.trim().toLowerCase());
       }).map(item => ({
         topic_id: topic.id, knowledge_point_id: item.point_id, point_title: chunk.find(point => point.id === item.point_id)?.title || "知识点", visual_type: item.visual_type, title: item.title, caption: item.caption,
