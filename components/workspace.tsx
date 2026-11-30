@@ -51,6 +51,7 @@ type PointsLoad = { topicId: string | null; status: "idle" | "loading" | "loaded
 type RetryAllProgress = { attempted: number; total: number; started: number; rejected: number; running: boolean; message?: string };
 type TopicInsight = { pointCount: number; verifiedCount: number; ratedCount: number; masteredCount: number; weakCount: number; viewedCount: number; lastViewedAt: string | null; lastReviewedAt: string | null };
 type SearchPoint = PointCandidate;
+type LibrarySnapshot = { savedAt: number; topics: Topic[]; categories: Category[]; insights: Record<string, TopicInsight>; searchPoints: SearchPoint[]; activity: Record<string, PointActivity>; hasProgress: boolean };
 const db = getBrowserClient();
 const LIBRARY_BATCH_SIZE = 24;
 
@@ -119,6 +120,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const [readerTopicIds, setReaderTopicIds] = useState<string[] | null>(null);
   const initialReaderScopeActive = useRef(!!initialTopicId);
   const initialReaderScopeIds = useRef<string[] | null>(null);
+  const librarySnapshotRestored = useRef(false);
   const [topicsLoad, setTopicsLoad] = useState<"loading" | "loaded" | "error">("loading");
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [modelGroups, setModelGroups] = useState<AiModelGroup[]>([]);
@@ -257,14 +259,34 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (initialReaderScopeActive.current && !initialReaderScopeIds.current && initialTopicId) {
       initialReaderScopeIds.current = [...new Set([...readLibraryScope(currentUserId || ""), initialTopicId])];
     }
+    if (currentUserId && !librarySnapshotRestored.current) {
+      librarySnapshotRestored.current = true;
+      try {
+        const snapshot: LibrarySnapshot = JSON.parse(window.localStorage.getItem(`im:library-snapshot:${currentUserId}`) || "null");
+        if (snapshot && Date.now() - snapshot.savedAt < 5 * 60 * 1000 && Array.isArray(snapshot.topics) && Array.isArray(snapshot.categories) && Array.isArray(snapshot.searchPoints) && snapshot.insights && snapshot.activity) {
+          setTopics(snapshot.topics);
+          setCategories(snapshot.categories);
+          setTopicInsights(snapshot.insights);
+          setSearchPoints(snapshot.searchPoints);
+          setPointActivity(snapshot.activity);
+          setTopicsLoad("loaded");
+          setInsightsStatus("loaded");
+          initialInsightsUserRef.current = currentUserId;
+          insightProgressRequested.current = snapshot.hasProgress === true;
+          if (initialReaderScopeActive.current) setReaderTopicIds(initialReaderScopeIds.current);
+          initialReaderScopeActive.current = false;
+        }
+      } catch {}
+    }
     const scopedIds = initialReaderScopeActive.current ? initialReaderScopeIds.current : null;
     const topicResult = await (scopedIds ? db.from("topics").select("*").in("id", scopedIds).order("created_at", { ascending: false }) : db.from("topics").select("*").order("created_at", { ascending: false }));
+    if (authUserIdRef.current !== currentUserId || (scopedIds && !initialReaderScopeActive.current)) return;
     if (topicResult.error) {
       const saved = currentUserId ? await listOfflineTopics(currentUserId).catch(() => []) : [];
       if (saved.length) { setOfflineTopics(saved); setSavedOfflineIds(saved.map(item => item.topic.id)); setTopics(saved.map(item => item.topic)); setTopicsLoad("loaded"); }
       else { setError(topicResult.error.message); setTopicsLoad("error"); }
     }
-    else { setTopics(topicResult.data as Topic[]); setReaderTopicIds(scopedIds); setTopicsLoad("loaded"); }
+    else { setTopics(topicResult.data as Topic[]); if (scopedIds) setReaderTopicIds(scopedIds); setTopicsLoad("loaded"); }
     void db.from("categories").select("*").order("sort_order").order("name").then(({ data, error: categoryError }) => {
       if (!categoryError && authUserIdRef.current === currentUserId) setCategories(data as Category[]);
     });
@@ -321,6 +343,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       if (authUserIdRef.current !== (next?.id || null)) {
         authUserIdRef.current = next?.id || null;
         setTopics([]);
+        librarySnapshotRestored.current = false;
         setOfflineTopics([]);
         setSavedOfflineIds([]);
         setIsAdmin(null);
@@ -447,6 +470,13 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   }, [mobileNavOpen]);
   useEffect(() => { if (user && !offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
   useEffect(() => { if (user && offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
+  useEffect(() => {
+    if (!currentUserId || offline || view === "reader" || topicsLoad !== "loaded" || insightsStatus !== "loaded" || initialReaderScopeActive.current) return;
+    try {
+      const snapshot: LibrarySnapshot = { savedAt: Date.now(), topics, categories, insights: topicInsights, searchPoints, activity: pointActivity, hasProgress: insightProgressRequested.current };
+      window.localStorage.setItem(`im:library-snapshot:${currentUserId}`, JSON.stringify(snapshot));
+    } catch {}
+  }, [currentUserId, offline, view, topicsLoad, insightsStatus, topics, categories, topicInsights, searchPoints, pointActivity]);
   useEffect(() => {
     if (!currentUserId || offline || view === "reader" || topicsLoad !== "loaded") return;
     const needsProgress = view === "library" || view === "drafts" || view === "profile";
@@ -612,7 +642,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     outline.scrollTo({ top: Math.max(0, nextTop), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [activePointId, mode, view, closedSections]);
   useEffect(() => {
-    const onHistoryChange = () => {
+    const onHistoryChange = (event: PopStateEvent) => {
       const match = window.location.pathname.match(/^\/knowledge\/([^/]+)$/);
       selectedIdRef.current = match?.[1] || null;
       setSelectedId(match?.[1] || null);
@@ -622,7 +652,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setReviewProgress({});
       setReviewsReady(false);
       setNotes({});
-      setView(match ? "reader" : "home");
+      const savedView = event.state?.workspaceView;
+      setView(match ? "reader" : savedView && savedView in VIEW_TITLES && savedView !== "reader" ? savedView as View : "home");
       setFocus(false);
       setReadingNavOpen(false);
     };
@@ -738,6 +769,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setPoints([]); setPointsLoad({ topicId: id, status: "loading" }); setMastery({}); setReviewProgress({}); setReviewsReady(false); setNotes({});
     setActivePointId(pointId ? `point-${pointId}` : null); setClosedSections([]); setTocOpen(false); setMobileNavOpen(false);
     if (user) { window.localStorage.setItem(`im:last-topic:${user.id}`, id); window.localStorage.setItem(`im:last-topic-at:${user.id}`, new Date().toISOString()); setLastTopicId(id); setLastPointId(window.localStorage.getItem(`im:last-point:${user.id}:${id}`)); }
+    window.history.replaceState({ ...window.history.state, workspaceView: view }, "");
     window.history.pushState({}, "", `/knowledge/${id}`);
   }
   function openRandomTopic() {
@@ -811,11 +843,12 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if ((next === "create" || next === "drafts") && isAdmin !== true) return;
     setView(next); setError(""); setFocus(false); setMobileNavOpen(false);
     setReadingNavOpen(false);
-    window.history.pushState({}, "", "/");
+    window.history.pushState({ workspaceView: next }, "", "/");
     if (initialReaderScopeActive.current) { initialReaderScopeActive.current = false; setReaderTopicIds(null); void loadAllTopics(); }
   }
   async function loadAllTopics() {
     if (!db) return;
+    if (!navigator.onLine) { await load(); return; }
     setTopicsLoad("loading");
     setInsightsStatus("loading");
     const { data, error: loadError } = await db.from("topics").select("*").order("created_at", { ascending: false });
@@ -824,6 +857,12 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setTopicsLoad("loaded");
     await loadInsights();
   }
+  useEffect(() => {
+    if (view === "reader" || !currentUserId || !initialReaderScopeActive.current) return;
+    initialReaderScopeActive.current = false;
+    queueMicrotask(() => { setReaderTopicIds(null); void loadAllTopics(); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, currentUserId]);
   function changeReaderPreferences(next: ReaderPreferences) {
     setReaderPreferences(next);
     if (!user || !db) return;
