@@ -156,13 +156,13 @@ export function VisualCenter() {
 
   const selected = topics.find(topic => topic.id === topicId);
   const occupied = useMemo(() => new Set(visuals.map(visual => visual.knowledge_point_id)), [visuals]);
-  const mermaidCount = points.filter(point => extractMermaid(point.content_md || "").length).length;
-  const approvedCount = visuals.filter(visual => visual.status === "approved").length;
-  const pendingCount = visuals.filter(visual => visual.status === "pending").length;
-  const rejectedCount = visuals.filter(visual => visual.status === "rejected").length;
-  const shownVisuals = visuals.filter(visual => visual.status === reviewTab);
+  const mermaidCount = useMemo(() => points.filter(point => extractMermaid(point.content_md || "").length).length, [points]);
+  const approvedCount = useMemo(() => visuals.filter(visual => visual.status === "approved").length, [visuals]);
+  const pendingCount = useMemo(() => visuals.filter(visual => visual.status === "pending").length, [visuals]);
+  const rejectedCount = useMemo(() => visuals.filter(visual => visual.status === "rejected").length, [visuals]);
+  const shownVisuals = useMemo(() => visuals.filter(visual => visual.status === reviewTab), [visuals, reviewTab]);
   const scannedTopicIds = useMemo(() => new Set(scanRecords.filter(record => record.scan_mode === (pickerMode === "mermaid" ? "mermaid" : "general")).map(record => record.topic_id)), [scanRecords, pickerMode]);
-  const visibleTopicChoices = topics.filter(topic => topic.title.toLowerCase().includes(topicSearch.trim().toLowerCase()));
+  const visibleTopicChoices = useMemo(() => topics.filter(topic => topic.title.toLowerCase().includes(topicSearch.trim().toLowerCase())), [topics, topicSearch]);
   const batchPageCount = Math.max(1, Math.ceil(visibleTopicChoices.length / 12));
   const currentBatchPage = Math.min(batchPage, batchPageCount - 1);
   const pagedTopicChoices = visibleTopicChoices.slice(currentBatchPage * 12, (currentBatchPage + 1) * 12);

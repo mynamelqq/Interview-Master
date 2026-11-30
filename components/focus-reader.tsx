@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { MarkdownContent } from "@/components/markdown-content";
 import { PointContent } from "@/components/point-content";
@@ -23,18 +23,56 @@ export const defaultReaderPreferences: ReaderPreferences = {
   size: "standard", leading: "standard", background: "white", width: "standard",
 };
 type ReadingBookmark = { progress: number; pointId: string | null; savedAt?: string };
+const EMPTY_POINTS: KnowledgePoint[] = [];
+const EMPTY_VISUALS: Visual[] = [];
 
-const FocusChapters = memo(function FocusChapters({ sections, points, visuals, notes, canGenerateAnswers, onGenerateAnswer }: {
-  sections: KnowledgePoint[];
-  points: KnowledgePoint[];
+const FocusPointItem = memo(function FocusPointItem({ point, visuals, canGenerateAnswers, onGenerateAnswer }: {
+  point: KnowledgePoint;
   visuals: Visual[];
+  canGenerateAnswers: boolean;
+  onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null>;
+}) {
+  const [questionsOpen, setQuestionsOpen] = useState(false);
+  return <section className={`focus-point${questionsOpen ? " focus-point-open" : ""}`} id={`focus-point-${point.id}`}>
+    <h3>{point.title}</h3>
+    <PointContent content={point.content_md || "暂无正文"} hideMermaid={visuals.some(visual => visual.replaces_mermaid)} />
+    <PointVisuals visuals={visuals} />
+    {point.example_md && <div className="focus-example"><MarkdownContent content={point.example_md} /></div>}
+    {point.key_takeaways?.length > 0 && <div className="focus-takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    {point.common_mistakes?.length > 0 && <div className="focus-mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    {point.interview_questions?.length > 0 && <details className="focus-questions" onToggle={event => setQuestionsOpen(event.currentTarget.open)}><summary>面试追问 · {point.interview_questions.length} 题</summary>{questionsOpen && <InterviewFollowups point={point} canGenerate={canGenerateAnswers} onGenerate={onGenerateAnswer} />}</details>}
+  </section>;
+});
+
+const FocusChapters = memo(function FocusChapters({ sections, pointsBySection, visualsByPoint, notes, canGenerateAnswers, onGenerateAnswer }: {
+  sections: KnowledgePoint[];
+  pointsBySection: Map<string, KnowledgePoint[]>;
+  visualsByPoint: Map<string, Visual[]>;
   notes: Record<string, string>;
   canGenerateAnswers: boolean;
   onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null>;
 }) {
   return <>
-    {sections.length ? sections.map(section => <section className="focus-chapter" id={`focus-section-${section.id}`} key={section.id}><h2>{section.title}</h2>{points.filter(point => point.parent_id === section.id).map(point => <section className="focus-point" id={`focus-point-${point.id}`} key={point.id}><h3>{point.title}</h3><PointContent content={point.content_md || "暂无正文"} hideMermaid={visuals.some(visual => visual.knowledge_point_id === point.id && visual.replaces_mermaid)} /><PointVisuals visuals={visuals.filter(visual => visual.knowledge_point_id === point.id)} />{point.example_md && <div className="focus-example"><MarkdownContent content={point.example_md} /></div>}{point.key_takeaways?.length > 0 && <div className="focus-takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}{point.common_mistakes?.length > 0 && <div className="focus-mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}{point.interview_questions?.length > 0 && <details className="focus-questions"><summary>面试追问 · {point.interview_questions.length} 题</summary><InterviewFollowups point={point} canGenerate={canGenerateAnswers} onGenerate={onGenerateAnswer} /></details>}</section>)}{notes[section.id] && <details className="focus-note"><summary>本章笔记</summary><MarkdownContent content={notes[section.id]} prose /></details>}</section>) : <p className="focus-empty">专题还没有知识点，生成完成后可以在这里连续阅读。</p>}
+    {sections.length ? sections.map(section => <section className="focus-chapter" id={`focus-section-${section.id}`} key={section.id}><h2>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <FocusPointItem key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />)}{notes[section.id] && <details className="focus-note"><summary>本章笔记</summary><MarkdownContent content={notes[section.id]} prose /></details>}</section>) : <p className="focus-empty">专题还没有知识点，生成完成后可以在这里连续阅读。</p>}
   </>;
+});
+
+const FocusTimer = memo(function FocusTimer({ userId, topicId }: { userId: string; topicId: string }) {
+  const [readSeconds, setReadSeconds] = useState(0);
+  useEffect(() => {
+    const key = `im:reading-time:${userId}:${topicId}`;
+    const saved = Number(window.localStorage.getItem(key) || 0);
+    let seconds = Number.isFinite(saved) && saved > 0 ? saved : 0;
+    queueMicrotask(() => setReadSeconds(seconds));
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      seconds += 1;
+      setReadSeconds(seconds);
+      if (seconds % 10 === 0) window.localStorage.setItem(key, String(seconds));
+    }, 1000);
+    return () => { window.clearInterval(timer); window.localStorage.setItem(key, String(seconds)); };
+  }, [topicId, userId]);
+  return <span>专注用时 <strong>{String(Math.floor(readSeconds / 60)).padStart(2, "0")}:{String(readSeconds % 60).padStart(2, "0")}</strong></span>;
 });
 
 const options = [
@@ -68,24 +106,75 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(initialPointId || null);
+  const activeIdRef = useRef<string | null>(initialPointId || null);
   const [bookmark, setBookmark] = useState<ReadingBookmark | null>(null);
-  const [readSeconds, setReadSeconds] = useState(0);
   const movedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ordered = points.filter(point => point.parent_id);
+  const ordered = useMemo(() => points.filter(point => point.parent_id), [points]);
+  const pointsBySection = useMemo(() => {
+    const grouped = new Map<string, KnowledgePoint[]>();
+    for (const point of ordered) {
+      if (!point.parent_id) continue;
+      const list = grouped.get(point.parent_id);
+      if (list) list.push(point);
+      else grouped.set(point.parent_id, [point]);
+    }
+    return grouped;
+  }, [ordered]);
+  const visualsByPoint = useMemo(() => {
+    const grouped = new Map<string, Visual[]>();
+    for (const visual of visuals) {
+      if (!visual.knowledge_point_id) continue;
+      const list = grouped.get(visual.knowledge_point_id);
+      if (list) list.push(visual);
+      else grouped.set(visual.knowledge_point_id, [visual]);
+    }
+    return grouped;
+  }, [visuals]);
   const activeIndex = Math.max(0, ordered.findIndex(point => point.id === activeId));
 
   useEffect(() => {
+    if (!ordered.length) return;
+    const elements = ordered.map(point => document.getElementById(`focus-point-${point.id}`)).filter((el): el is HTMLElement => !!el);
+    if (!elements.length) return;
+    const orderByElement = new Map(elements.map((element, index) => [element, index]));
+    const intersecting = new Set<HTMLElement>();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement;
+        if (entry.isIntersecting) intersecting.add(element);
+        else intersecting.delete(element);
+      }
+      let topElement: HTMLElement | null = null;
+      let topOrder = Infinity;
+      for (const element of intersecting) {
+        const order = orderByElement.get(element) ?? Infinity;
+        if (order < topOrder) {
+          topOrder = order;
+          topElement = element;
+        }
+      }
+      if (topElement) {
+        const nextPointId = topElement.id.slice(12);
+        activeIdRef.current = nextPointId;
+        setActiveId(previous => previous === nextPointId ? previous : nextPointId);
+      }
+    }, { rootMargin: "-8% 0px -52% 0px", threshold: 0 });
+    for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
+  }, [ordered]);
+
+  useEffect(() => {
     if (!points.length) return;
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
     movedRef.current = false;
     let readyToSave = false;
     const readyTimer = window.setTimeout(() => { readyToSave = true; }, 250);
     const positionKey = `im:reading-position:${userId}:${topic.id}`;
     const db = getBrowserClient();
     let localBookmark: ReadingBookmark | null = null;
-    let latestPosition: Pick<ReadingBookmark, "progress" | "pointId"> | null = null;
+    let latestProgress = 0;
     let cancelled = false;
     let scrollFrame = 0;
     function restore(saved: ReadingBookmark) {
@@ -119,43 +208,43 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
       });
     }
     function savePosition() {
-      if (!movedRef.current || !latestPosition) return;
-      const { progress: current, pointId } = latestPosition;
+      if (!movedRef.current) return;
+      const pointId = activeIdRef.current;
       const savedAt = new Date().toISOString();
-      window.localStorage.setItem(positionKey, JSON.stringify({ progress: current, pointId, savedAt }));
+      window.localStorage.setItem(positionKey, JSON.stringify({ progress: latestProgress, pointId, savedAt }));
       if (pointId) window.localStorage.setItem(`im:last-point:${userId}:${topic.id}`, pointId);
       window.localStorage.setItem(`im:last-topic:${userId}`, topic.id);
       window.localStorage.setItem(`im:last-topic-at:${userId}`, savedAt);
-      if (navigator.onLine && db) void db.from("user_reading_positions").upsert({ user_id: userId, topic_id: topic.id, point_id: pointId, progress: current, updated_at: savedAt }, { onConflict: "user_id,topic_id" });
+      if (navigator.onLine && db) void db.from("user_reading_positions").upsert({ user_id: userId, topic_id: topic.id, point_id: pointId, progress: latestProgress, updated_at: savedAt }, { onConflict: "user_id,topic_id" });
     }
-    function readPosition(): Pick<ReadingBookmark, "progress" | "pointId"> {
+    function readProgress(): number {
       const distance = document.documentElement.scrollHeight - window.innerHeight;
-      const current = distance > 0 ? Math.min(100, Math.round(window.scrollY / distance * 100)) : 100;
-      let pointId: string | null = null;
-      for (const point of ordered) {
-        const element = document.getElementById(`focus-point-${point.id}`);
-        if (element && element.getBoundingClientRect().top < window.innerHeight * .48) pointId = point.id;
-      }
-      return { progress: current, pointId };
+      return distance > 0 ? Math.min(100, Math.round(window.scrollY / distance * 100)) : 100;
     }
     function update() {
-      const position = readPosition();
-      setProgress(position.progress);
-      setActiveId(position.pointId || ordered[0]?.id || null);
-      return position;
+      const current = readProgress();
+      latestProgress = current;
+      setProgress(previous => previous === current ? previous : current);
+      if (!activeIdRef.current && ordered[0]) {
+        activeIdRef.current = ordered[0].id;
+        setActiveId(ordered[0].id);
+      }
     }
     function onScroll() {
-      if (!scrollFrame) scrollFrame = requestAnimationFrame(() => {
+      if (scrollFrame) return;
+      scrollFrame = requestAnimationFrame(() => {
         scrollFrame = 0;
-        const position = update();
-        if (readyToSave) latestPosition = position;
+        update();
+        if (!readyToSave) return;
+        movedRef.current = true;
+        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = setTimeout(savePosition, 2000);
       });
-      if (!readyToSave) return;
-      movedRef.current = true;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(savePosition, 2000);
     }
-    if (initialPointId) document.getElementById(`focus-point-${initialPointId}`)?.scrollIntoView({ behavior: "auto", block: "start" });
+    if (initialPointId) {
+      activeIdRef.current = initialPointId;
+      document.getElementById(`focus-point-${initialPointId}`)?.scrollIntoView({ behavior: "instant", block: "start" });
+    }
     update();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", update);
@@ -164,27 +253,13 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", update);
       window.clearTimeout(readyTimer);
-      if (scrollFrame) { cancelAnimationFrame(scrollFrame); if (movedRef.current) latestPosition = readPosition(); }
+      if (scrollFrame) { cancelAnimationFrame(scrollFrame); if (movedRef.current) latestProgress = readProgress(); }
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       savePosition();
     };
   // Entering another topic mounts a new reader; the scroll handler reads the current DOM.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topic.id, points.length, userId, initialPointId]);
-
-  useEffect(() => {
-    const key = `im:reading-time:${userId}:${topic.id}`;
-    const saved = Number(window.localStorage.getItem(key) || 0);
-    let seconds = Number.isFinite(saved) && saved > 0 ? saved : 0;
-    queueMicrotask(() => setReadSeconds(seconds));
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      seconds += 1;
-      setReadSeconds(seconds);
-      if (seconds % 10 === 0) window.localStorage.setItem(key, String(seconds));
-    }, 1000);
-    return () => { window.clearInterval(timer); window.localStorage.setItem(key, String(seconds)); };
-  }, [topic.id, userId]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -216,11 +291,11 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
     </header>
 
     {settingsOpen && <div className="focus-settings" role="dialog" aria-label="阅读偏好设置"><div className="focus-panel-head"><strong>阅读偏好</strong><button onClick={() => setSettingsOpen(false)} aria-label="关闭阅读设置">×</button></div>{options.map(group => <fieldset key={group.key}><legend>{group.label}</legend><div className="focus-options">{group.values.map(([value, label]) => <button key={value} className={preferences[group.key] === value ? "selected" : ""} onClick={() => onPreferencesChange({ ...preferences, [group.key]: value })}>{label}</button>)}</div></fieldset>)}</div>}
-    {tocOpen && <><button className="focus-drawer-backdrop" aria-label="关闭目录" onClick={() => setTocOpen(false)} /><aside className="focus-toc" aria-label="专题目录"><div className="focus-panel-head"><strong>本章目录</strong><button onClick={() => setTocOpen(false)} aria-label="关闭目录">×</button></div>{sections.map(section => <div className="focus-toc-section" key={section.id}><button className="focus-toc-chapter" onClick={() => jump(`focus-section-${section.id}`)}>{section.title}</button>{points.filter(point => point.parent_id === section.id).map(point => <button className={activeId === point.id ? "active" : ""} key={point.id} onClick={() => jump(`focus-point-${point.id}`)}>{point.title}</button>)}</div>)}</aside></>}
+    {tocOpen && <><button className="focus-drawer-backdrop" aria-label="关闭目录" onClick={() => setTocOpen(false)} /><aside className="focus-toc" aria-label="专题目录"><div className="focus-panel-head"><strong>本章目录</strong><button onClick={() => setTocOpen(false)} aria-label="关闭目录">×</button></div>{sections.map(section => <div className="focus-toc-section" key={section.id}><button className="focus-toc-chapter" onClick={() => jump(`focus-section-${section.id}`)}>{section.title}</button>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <button className={activeId === point.id ? "active" : ""} key={point.id} onClick={() => jump(`focus-point-${point.id}`)}>{point.title}</button>)}</div>)}</aside></>}
     {!tocOpen && <button className="focus-back-to-top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button>}
 
-    <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} />{topic.summary && <p>{topic.summary}</p>}<div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><span>专注用时 <strong>{String(Math.floor(readSeconds / 60)).padStart(2, "0")}:{String(readSeconds % 60).padStart(2, "0")}</strong></span></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
-      <FocusChapters sections={sections} points={points} visuals={visuals} notes={notes} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />
+    <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} />{topic.summary && <p>{topic.summary}</p>}<div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><FocusTimer userId={userId} topicId={topic.id} /></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
+      <FocusChapters sections={sections} pointsBySection={pointsBySection} visualsByPoint={visualsByPoint} notes={notes} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />
     </article>
     {ordered.length > 0 && <nav className="focus-point-nav" aria-label="知识点导航"><button disabled={activeIndex <= 0} onClick={() => jump(`focus-point-${ordered[activeIndex - 1]?.id}`)}>← 上一个</button><span>{activeIndex + 1} / {ordered.length}</span><button disabled={activeIndex >= ordered.length - 1} onClick={() => jump(`focus-point-${ordered[activeIndex + 1]?.id}`)}>下一个 →</button></nav>}
   </div>;

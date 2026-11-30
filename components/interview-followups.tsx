@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { KnowledgePoint } from "@/lib/types";
 
-export function InterviewFollowups({ point, canGenerate, onGenerate }: {
+export const InterviewFollowups = memo(function InterviewFollowups({ point, canGenerate, onGenerate }: {
   point: KnowledgePoint;
   canGenerate: boolean;
   onGenerate: (point: KnowledgePoint, question: string) => Promise<string | null>;
@@ -14,6 +14,7 @@ export function InterviewFollowups({ point, canGenerate, onGenerate }: {
   const root = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
+    if (!openQuestion) return;
     function close(event: PointerEvent) {
       if (!root.current?.querySelector(".answer-open .interview-answer-wrap")?.contains(event.target as Node)) setOpenQuestion(null);
     }
@@ -23,7 +24,7 @@ export function InterviewFollowups({ point, canGenerate, onGenerate }: {
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
-  }, []);
+  }, [openQuestion]);
 
   return <ul ref={root} className="interview-followup-list">{point.interview_questions.map((question, index) => {
     const answer = point.interview_question_answers?.[question];
@@ -46,4 +47,4 @@ export function InterviewFollowups({ point, canGenerate, onGenerate }: {
       {error.startsWith(`「${question}」`) && <span className="interview-answer-error" role="alert">{error}</span>}
     </li>;
   })}</ul>;
-}
+});

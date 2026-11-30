@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getBrowserClient } from "@/lib/supabase";
@@ -32,6 +32,8 @@ import { ModelGroupPicker, type ModelGroupDraft } from "@/components/model-group
 import type { AiModelGroup } from "@/lib/ai-model-groups";
 import { MobileHome } from "@/components/mobile-home";
 import { getOfflineTopic, listOfflineTopicIds, listOfflineTopics, removeOfflineTopic, saveOfflineTopic, type OfflineTopic } from "@/lib/offline-topics";
+import { clearLibraryCache, isLibraryCacheFresh, readLibraryCache, readLibraryCacheSync, readLibraryScope, saveLibraryScope, writeLibraryCache, type LibraryCacheEntry, type TopicInsight } from "@/lib/library-cache";
+import { canRenderLibraryWithoutInsights, DEFAULT_LIBRARY_SORT, isLibrarySort, LIBRARY_SORT_OPTIONS, sortLibraryTopics, type LibrarySort } from "@/lib/library-topics";
 import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
 
@@ -49,26 +51,11 @@ const VIEW_TITLES: Record<View, string> = {
 };
 type PointsLoad = { topicId: string | null; status: "idle" | "loading" | "loaded" | "error" };
 type RetryAllProgress = { attempted: number; total: number; started: number; rejected: number; running: boolean; message?: string };
-type TopicInsight = { pointCount: number; verifiedCount: number; ratedCount: number; masteredCount: number; weakCount: number; viewedCount: number; lastViewedAt: string | null; lastReviewedAt: string | null };
 type SearchPoint = PointCandidate;
-type LibrarySnapshot = { savedAt: number; topics: Topic[]; categories: Category[]; insights: Record<string, TopicInsight>; searchPoints: SearchPoint[]; activity: Record<string, PointActivity>; hasProgress: boolean };
 const db = getBrowserClient();
 const LIBRARY_BATCH_SIZE = 24;
-
-function saveLibraryScope(userId: string, ids: string[]): string {
-  const key = crypto.randomUUID();
-  window.localStorage.setItem(`im:library-scope:${userId}:${key}`, JSON.stringify(ids));
-  return key;
-}
-
-function readLibraryScope(userId: string): string[] {
-  const key = new URLSearchParams(window.location.search).get("scope");
-  if (!key) return [];
-  try {
-    const ids: unknown = JSON.parse(window.localStorage.getItem(`im:library-scope:${userId}:${key}`) || "[]");
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 500) : [];
-  } catch { return []; }
-}
+const EMPTY_POINTS: KnowledgePoint[] = [];
+const EMPTY_VISUALS: Visual[] = [];
 
 class SessionExpiredError extends Error {
   constructor() { super("登录已过期，请重新登录"); }
@@ -121,6 +108,10 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const initialReaderScopeActive = useRef(!!initialTopicId);
   const initialReaderScopeIds = useRef<string[] | null>(null);
   const librarySnapshotRestored = useRef(false);
+  const cacheSavedAtRef = useRef(0);
+  const hasCachedTopicsRef = useRef(false);
+  const hasCachedInsightsRef = useRef(false);
+  const [libraryRefreshing, setLibraryRefreshing] = useState(false);
   const [topicsLoad, setTopicsLoad] = useState<"loading" | "loaded" | "error">("loading");
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [modelGroups, setModelGroups] = useState<AiModelGroup[]>([]);
@@ -143,7 +134,6 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const jobsSnapshotRef = useRef<string | null>(null);
   const jobsDisplaySnapshotRef = useRef("");
   const initialInsightsUserRef = useRef<string | null>(null);
-  const insightProgressRequested = useRef(false);
   const insightsRequestId = useRef(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [points, setPoints] = useState<KnowledgePoint[]>([]);
@@ -164,10 +154,10 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [readingNavOpen, setReadingNavOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
- const [mobileTopicsOpen, setMobileTopicsOpen] = useState(false);
+  const [mobileTopicsOpen, setMobileTopicsOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
-  const [activePointId, setActivePointId] = useState<string | null>(null);
-  const [closedSections, setClosedSections] = useState<string[]>([]);
+  const activePointIdRef = useRef<string | null>(null);
+  const [focusInitialPointId, setFocusInitialPointId] = useState<string | null>(null);
   const [mastery, setMastery] = useState<Record<string, number>>({});
   const [reviewProgress, setReviewProgress] = useState<Record<string, ReviewProgress>>({});
   const [reviewsReady, setReviewsReady] = useState(false);
@@ -181,24 +171,36 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const activityRef = useRef(pointActivity);
   useEffect(() => { activityRef.current = pointActivity; }, [pointActivity]);
 
-  const loadInsights = useCallback(async (includeProgress = insightProgressRequested.current) => {
+  const applyCachedLibrary = useCallback((entry: LibraryCacheEntry) => {
+    setTopics(entry.topics);
+    setCategories(entry.categories);
+    setTopicsLoad("loaded");
+    hasCachedTopicsRef.current = true;
+    cacheSavedAtRef.current = entry.savedAt;
+    if (initialTopicId) {
+      const scope = readLibraryScope(entry.userId);
+      setReaderTopicIds(scope.length ? [...new Set([...scope, initialTopicId])] : null);
+      initialReaderScopeActive.current = false;
+    }
+    if (entry.insightsReady) {
+      setTopicInsights(entry.insights);
+      setSearchPoints(entry.searchPoints);
+      setPointActivity(entry.activity);
+      setInsightsStatus("loaded");
+      hasCachedInsightsRef.current = true;
+      if (isLibraryCacheFresh(entry)) initialInsightsUserRef.current = entry.userId;
+    }
+  }, [initialTopicId]);
+
+  const loadInsights = useCallback(async (options?: { force?: boolean }) => {
     if (!db) return;
     const requestId = ++insightsRequestId.current;
     const userId = authUserIdRef.current;
-    const pageSize = 500;
+    const pageSize = 1000;
     async function fetchPointRows() {
-      const rows: { id: string; topic_id: string; parent_id: string | null; title: string; verification_status: string }[] = [];
+      const rows: { id: string; topic_id: string; title: string; verification_status: string }[] = [];
       for (let start = 0; ; start += pageSize) {
-        const { data, error: loadError } = await db!.from("knowledge_points").select("id,topic_id,parent_id,title,verification_status").order("id").range(start, start + pageSize - 1);
-        if (loadError) throw loadError;
-        rows.push(...(data || []));
-        if (!data || data.length < pageSize) return rows;
-      }
-    }
-    async function fetchProgressRows() {
-      const rows: { knowledge_point_id: string; mastery_level: number; last_reviewed_at: string | null }[] = [];
-      for (let start = 0; ; start += pageSize) {
-        const { data, error: loadError } = await db!.from("user_point_progress").select("knowledge_point_id,mastery_level,last_reviewed_at").order("knowledge_point_id").range(start, start + pageSize - 1);
+        const { data, error: loadError } = await db!.from("knowledge_points").select("id,topic_id,title,verification_status").not("parent_id", "is", null).order("id").range(start, start + pageSize - 1);
         if (loadError) throw loadError;
         rows.push(...(data || []));
         if (!data || data.length < pageSize) return rows;
@@ -214,17 +216,20 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       }
     }
     let pointRows: Awaited<ReturnType<typeof fetchPointRows>>;
-    let progressRows: Awaited<ReturnType<typeof fetchProgressRows>>;
     let activityRows: PointActivity[];
-    try { [pointRows, progressRows, activityRows] = await Promise.all([fetchPointRows(), includeProgress ? fetchProgressRows() : Promise.resolve([]), fetchActivityRows()]); }
-    catch { if (navigator.onLine && requestId === insightsRequestId.current && authUserIdRef.current === userId) setInsightsStatus("error"); return; }
+    try { [pointRows, activityRows] = await Promise.all([fetchPointRows(), fetchActivityRows()]); }
+    catch {
+      if (navigator.onLine && requestId === insightsRequestId.current && authUserIdRef.current === userId && (!hasCachedInsightsRef.current || options?.force)) {
+        if (options?.force && hasCachedInsightsRef.current) setError("学习信息刷新失败，已保留本地缓存内容。");
+        else setInsightsStatus("error");
+      }
+      return;
+    }
     if (!navigator.onLine || requestId !== insightsRequestId.current || authUserIdRef.current !== userId) return;
-    pointRows = pointRows.filter(point => point.parent_id);
-    const progress = new Map(progressRows.map(row => [row.knowledge_point_id, row]));
     const activities = Object.fromEntries(activityRows.map(row => [row.knowledge_point_id, row]));
     const insights: Record<string, TopicInsight> = {};
     for (const point of pointRows) {
-      const entry = insights[point.topic_id] ||= { pointCount: 0, verifiedCount: 0, ratedCount: 0, masteredCount: 0, weakCount: 0, viewedCount: 0, lastViewedAt: null, lastReviewedAt: null };
+      const entry = insights[point.topic_id] ||= { pointCount: 0, verifiedCount: 0, viewedCount: 0, lastViewedAt: null };
       entry.pointCount += 1;
       const activity = activities[point.id];
       if (activity?.view_count > 0) {
@@ -232,21 +237,16 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         if (activity.last_viewed_at && (!entry.lastViewedAt || activity.last_viewed_at > entry.lastViewedAt)) entry.lastViewedAt = activity.last_viewed_at;
       }
       if (point.verification_status === "verified") entry.verifiedCount += 1;
-      const review = progress.get(point.id);
-      if (review) {
-        entry.ratedCount += 1;
-        if (review.mastery_level >= 3) entry.masteredCount += 1;
-        else entry.weakCount += 1;
-        if (review.last_reviewed_at && (!entry.lastReviewedAt || review.last_reviewed_at > entry.lastReviewedAt)) entry.lastReviewedAt = review.last_reviewed_at;
-      }
     }
+    hasCachedInsightsRef.current = true;
+    cacheSavedAtRef.current = Date.now();
     setTopicInsights(insights);
     setSearchPoints(pointRows.map(point => ({ id: point.id, topic_id: point.topic_id, title: point.title })));
     setPointActivity(activities);
     setInsightsStatus("loaded");
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (options?: { force?: boolean }) => {
     if (!db) return;
     if (!navigator.onLine && currentUserId) {
       const saved = await listOfflineTopics(currentUserId).catch(() => []);
@@ -259,38 +259,44 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (initialReaderScopeActive.current && !initialReaderScopeIds.current && initialTopicId) {
       initialReaderScopeIds.current = [...new Set([...readLibraryScope(currentUserId || ""), initialTopicId])];
     }
-    if (currentUserId && !librarySnapshotRestored.current) {
+    if (!options?.force && currentUserId && !librarySnapshotRestored.current) {
       librarySnapshotRestored.current = true;
-      try {
-        const snapshot: LibrarySnapshot = JSON.parse(window.localStorage.getItem(`im:library-snapshot:${currentUserId}`) || "null");
-        if (snapshot && Date.now() - snapshot.savedAt < 5 * 60 * 1000 && Array.isArray(snapshot.topics) && Array.isArray(snapshot.categories) && Array.isArray(snapshot.searchPoints) && snapshot.insights && snapshot.activity) {
-          setTopics(snapshot.topics);
-          setCategories(snapshot.categories);
-          setTopicInsights(snapshot.insights);
-          setSearchPoints(snapshot.searchPoints);
-          setPointActivity(snapshot.activity);
-          setTopicsLoad("loaded");
-          setInsightsStatus("loaded");
-          initialInsightsUserRef.current = currentUserId;
-          insightProgressRequested.current = snapshot.hasProgress === true;
-          if (initialReaderScopeActive.current) setReaderTopicIds(initialReaderScopeIds.current);
-          initialReaderScopeActive.current = false;
+      if (!hasCachedTopicsRef.current) {
+        const cached = await readLibraryCache(currentUserId);
+        if (authUserIdRef.current !== currentUserId) return;
+        if (cached && (!initialTopicId || cached.topics.some(topic => topic.id === initialTopicId))) {
+          applyCachedLibrary(cached);
+          if (isLibraryCacheFresh(cached)) return;
         }
-      } catch {}
+      } else if (hasCachedInsightsRef.current && isLibraryCacheFresh({ savedAt: cacheSavedAtRef.current, insightsReady: true })) {
+        return;
+      }
     }
     const scopedIds = initialReaderScopeActive.current ? initialReaderScopeIds.current : null;
-    const topicResult = await (scopedIds ? db.from("topics").select("*").in("id", scopedIds).order("created_at", { ascending: false }) : db.from("topics").select("*").order("created_at", { ascending: false }));
+    const [topicResult, categoryResult] = await Promise.all([
+      scopedIds ? db.from("topics").select("*").in("id", scopedIds).order("created_at", { ascending: false }) : db.from("topics").select("*").order("created_at", { ascending: false }),
+      db.from("categories").select("*").order("sort_order").order("name"),
+    ]);
     if (authUserIdRef.current !== currentUserId || (scopedIds && !initialReaderScopeActive.current)) return;
     if (topicResult.error) {
-      const saved = currentUserId ? await listOfflineTopics(currentUserId).catch(() => []) : [];
-      if (saved.length) { setOfflineTopics(saved); setSavedOfflineIds(saved.map(item => item.topic.id)); setTopics(saved.map(item => item.topic)); setTopicsLoad("loaded"); }
-      else { setError(topicResult.error.message); setTopicsLoad("error"); }
+      if (hasCachedTopicsRef.current) {
+        if (options?.force) setError(topicResult.error.message);
+      } else {
+        const saved = currentUserId ? await listOfflineTopics(currentUserId).catch(() => []) : [];
+        if (saved.length) { setOfflineTopics(saved); setSavedOfflineIds(saved.map(item => item.topic.id)); setTopics(saved.map(item => item.topic)); setTopicsLoad("loaded"); }
+        else { setError(topicResult.error.message); setTopicsLoad("error"); }
+      }
+    } else {
+      setTopics(topicResult.data as Topic[]);
+      if (!categoryResult.error && categoryResult.data) setCategories(categoryResult.data as Category[]);
+      if (scopedIds) setReaderTopicIds(scopedIds);
+      else {
+        hasCachedTopicsRef.current = true;
+        cacheSavedAtRef.current = Date.now();
+      }
+      setTopicsLoad("loaded");
     }
-    else { setTopics(topicResult.data as Topic[]); if (scopedIds) setReaderTopicIds(scopedIds); setTopicsLoad("loaded"); }
-    void db.from("categories").select("*").order("sort_order").order("name").then(({ data, error: categoryError }) => {
-      if (!categoryError && authUserIdRef.current === currentUserId) setCategories(data as Category[]);
-    });
-  }, [currentUserId, initialTopicId]);
+  }, [applyCachedLibrary, currentUserId, initialTopicId]);
   const loadJobs = useCallback(async () => {
     if (!db) return;
     const rows: GenerationJob[] = [];
@@ -322,7 +328,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       void postGenerationRequest(db, "/api/topics/dispatch", {}).catch(() => {});
     }
     setJobsLoaded(true);
-    const topicRefresh = jobsChanged ? load() : null;
+    const topicRefresh = jobsChanged ? load({ force: true }) : null;
     const completedSignature = rows.filter(job => job.status === "completed").map(job => job.id).sort().join(",");
     const newlyCompletedIds = newlyCompletedJobIds(completedJobsRef.current, rows);
     if (completedSignature !== completedJobsRef.current) {
@@ -333,7 +339,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       if (latestPoints && selectedIdRef.current === selectedId) { setPoints(latestPoints as KnowledgePoint[]); setPointsLoad({ topicId: selectedId, status: "loaded" }); }
     }
     if (topicRefresh) await topicRefresh;
-    if (hadJobsSnapshot && newlyCompletedIds.length && !initialReaderScopeActive.current) void loadInsights();
+    if (hadJobsSnapshot && newlyCompletedIds.length && !initialReaderScopeActive.current) void loadInsights({ force: true });
   }, [load, loadInsights, selectedId]);
 
   useEffect(() => {
@@ -342,8 +348,15 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     function applyUser(next: User | null) {
       if (authUserIdRef.current !== (next?.id || null)) {
         authUserIdRef.current = next?.id || null;
-        setTopics([]);
         librarySnapshotRestored.current = false;
+        cacheSavedAtRef.current = 0;
+        hasCachedTopicsRef.current = false;
+        hasCachedInsightsRef.current = false;
+        initialReaderScopeActive.current = !!initialTopicId;
+        initialReaderScopeIds.current = null;
+        setReaderTopicIds(null);
+        setTopics([]);
+        setCategories([]);
         setOfflineTopics([]);
         setSavedOfflineIds([]);
         setIsAdmin(null);
@@ -367,11 +380,16 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         jobsSnapshotRef.current = null;
         jobsDisplaySnapshotRef.current = "";
         initialInsightsUserRef.current = null;
-        insightProgressRequested.current = false;
         insightsRequestId.current += 1;
         setPoints([]);
         setReviewsReady(false);
         setPointsLoad({ topicId: selectedIdRef.current, status: selectedIdRef.current ? "loading" : "idle" });
+        if (next && navigator.onLine) {
+          const cached = readLibraryCacheSync(next.id);
+          if (cached && (!initialTopicId || cached.topics.some(topic => topic.id === initialTopicId))) {
+            applyCachedLibrary(cached);
+          }
+        }
       }
       setUser(next);
     }
@@ -388,8 +406,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       applyUser(restoreOfflineUser());
       queueMicrotask(() => { setOffline(true); setReady(true); });
     } else {
-      db.auth.getUser().then(({ data }) => {
-        if (data.user) { remember(data.user); applyUser(data.user); }
+      db.auth.getSession().then(({ data }) => {
+        if (data.session?.user) { remember(data.session.user); applyUser(data.session.user); }
         else if (!navigator.onLine) { applyUser(restoreOfflineUser()); setOffline(true); }
         else applyUser(null);
         setReady(true);
@@ -397,12 +415,16 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     }
     const { data: listener } = db.auth.onAuthStateChange((event, session) => {
       if (session?.user) { remember(session.user); applyUser(session.user); setOffline(!navigator.onLine); }
-      else if (event === "SIGNED_OUT" && navigator.onLine) { window.localStorage.removeItem(offlineIdentityKey); applyUser(null); }
+      else if (event === "SIGNED_OUT" && navigator.onLine) {
+        if (authUserIdRef.current) clearLibraryCache(authUserIdRef.current);
+        window.localStorage.removeItem(offlineIdentityKey);
+        applyUser(null);
+      }
       else if (navigator.onLine) applyUser(null);
       if (event === "INITIAL_SESSION") setReady(true);
     });
     return () => listener.subscription.unsubscribe();
-  }, [initialTopicId]);
+  }, [applyCachedLibrary, initialTopicId]);
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
     window.addEventListener("online", update);
@@ -411,7 +433,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   }, []);
   useEffect(() => {
     if (!user || offline) return;
-    const refresh = () => { void load(); if (!initialReaderScopeActive.current) void loadInsights(); };
+    const refresh = () => { void load({ force: true }); if (!initialReaderScopeActive.current) void loadInsights({ force: true }); };
     window.addEventListener("online", refresh);
     return () => window.removeEventListener("online", refresh);
   }, [user, offline, load, loadInsights]);
@@ -468,43 +490,40 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     window.addEventListener("keydown", closeOnEscape);
     return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
   }, [mobileNavOpen]);
-  useEffect(() => { if (user && !offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
-  useEffect(() => { if (user && offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
+  useEffect(() => { if (user && !offline) { void Promise.resolve().then(() => load()); } }, [user, offline, load]);
+  useEffect(() => { if (user && offline) { void Promise.resolve().then(() => load()); } }, [user, offline, load]);
   useEffect(() => {
-    if (!currentUserId || offline || view === "reader" || topicsLoad !== "loaded" || insightsStatus !== "loaded" || initialReaderScopeActive.current) return;
-    try {
-      const snapshot: LibrarySnapshot = { savedAt: Date.now(), topics, categories, insights: topicInsights, searchPoints, activity: pointActivity, hasProgress: insightProgressRequested.current };
-      window.localStorage.setItem(`im:library-snapshot:${currentUserId}`, JSON.stringify(snapshot));
-    } catch {}
-  }, [currentUserId, offline, view, topicsLoad, insightsStatus, topics, categories, topicInsights, searchPoints, pointActivity]);
+    if (!currentUserId || offline || topicsLoad !== "loaded" || initialReaderScopeActive.current) return;
+    writeLibraryCache({
+      userId: currentUserId,
+      savedAt: cacheSavedAtRef.current || Date.now(),
+      topics,
+      categories,
+      insights: topicInsights,
+      searchPoints,
+      activity: pointActivity,
+      insightsReady: insightsStatus === "loaded",
+    });
+  }, [currentUserId, offline, topicsLoad, insightsStatus, topics, categories, topicInsights, searchPoints, pointActivity]);
   useEffect(() => {
-    if (!currentUserId || offline || view === "reader" || topicsLoad !== "loaded") return;
-    const needsProgress = view === "library" || view === "drafts" || view === "profile";
-    if (needsProgress && !insightProgressRequested.current) {
-      let cancelled = false;
-      queueMicrotask(() => {
-        if (cancelled) return;
-        insightProgressRequested.current = true;
-        initialInsightsUserRef.current = currentUserId;
-        setInsightsStatus("loading");
-        void loadInsights(true);
-      });
-      return () => { cancelled = true; };
+    if (!currentUserId || offline || view === "reader" || initialInsightsUserRef.current === currentUserId) return;
+    if (hasCachedInsightsRef.current && isLibraryCacheFresh({ savedAt: cacheSavedAtRef.current, insightsReady: true })) {
+      initialInsightsUserRef.current = currentUserId;
+      return;
     }
-    if (initialInsightsUserRef.current === currentUserId) return;
     let cancelled = false;
     const start = () => {
       if (cancelled || initialInsightsUserRef.current === currentUserId) return;
+      if (hasCachedInsightsRef.current && isLibraryCacheFresh({ savedAt: cacheSavedAtRef.current, insightsReady: true })) {
+        initialInsightsUserRef.current = currentUserId;
+        return;
+      }
       initialInsightsUserRef.current = currentUserId;
       void loadInsights();
     };
-    if ("requestIdleCallback" in window) {
-      const id = window.requestIdleCallback(start, { timeout: 1200 });
-      return () => { cancelled = true; window.cancelIdleCallback(id); };
-    }
     const id = setTimeout(start, 0);
     return () => { cancelled = true; clearTimeout(id); };
-  }, [currentUserId, offline, view, topicsLoad, loadInsights]);
+  }, [currentUserId, offline, view, loadInsights]);
   useEffect(() => {
     if (!db || !currentUserId) return;
     if (offline) { queueMicrotask(() => { setRecommendationPreferencesReady(true); setRecommendationPreferences(defaultRecommendationPreferences); }); return; }
@@ -525,12 +544,19 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setInsightsStatus("loaded");
     });
   }, [offline, offlineTopics]);
+  const hasActiveJobs = useMemo(() => jobs.some(job => job.status === "pending" || job.status === "running"), [jobs]);
+  const selectedTopic = topics.find(topic => topic.id === selectedId);
   useEffect(() => {
     if (!user || isAdmin !== true || topicsLoad !== "loaded" || (view === "reader" && pointsLoad.status === "loading")) return;
+    const topicGenerating = selectedTopic?.generation_status === "pending" || selectedTopic?.generation_status === "running";
+    const idleWithoutActiveJobs = !taskDrawerOpen && jobsLoaded && !hasActiveJobs && !topicGenerating;
+    if (idleWithoutActiveJobs) return;
     void Promise.resolve().then(loadJobs);
-    const timer = window.setInterval(() => { void loadJobs(); }, 5000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadJobs();
+    }, 5000);
     return () => window.clearInterval(timer);
-  }, [user, isAdmin, topicsLoad, view, pointsLoad.status, loadJobs]);
+  }, [user, isAdmin, topicsLoad, view, pointsLoad.status, taskDrawerOpen, jobsLoaded, hasActiveJobs, selectedTopic?.generation_status, loadJobs]);
   useEffect(() => {
     if (!db || !currentUserId || isAdmin !== true || modelGroupsStatus === "loaded" || (view !== "create" && view !== "reader" && !taskDrawerOpen) || topicsLoad !== "loaded" || (view === "reader" && pointsLoad.status === "loading")) return;
     let cancelled = false;
@@ -621,27 +647,6 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     return () => { cancelled = true; };
   }, [selectedId, user, offline]);
   useEffect(() => {
-    if (view !== "reader" || mode !== "read") return;
-    const elements = Array.from(document.querySelectorAll<HTMLElement>(".article .point-block, .article section[id]"));
-    if (!elements.length) return;
-    const observer = new IntersectionObserver(entries => {
-      const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (visible[0]) setActivePointId(visible[0].target.id);
-    }, { rootMargin: "-8% 0px -65% 0px", threshold: 0 });
-    elements.forEach(element => observer.observe(element));
-    return () => observer.disconnect();
-  }, [view, mode, points, selectedId]);
-  useEffect(() => {
-    if (view !== "reader" || mode !== "read" || !activePointId) return;
-    const outline = document.querySelector<HTMLElement>(".reader-right");
-    const activeLink = outline?.querySelector<HTMLElement>(".toc-point.active") || outline?.querySelector<HTMLElement>(".toc-section-head a.active");
-    if (!outline || !activeLink || outline.scrollHeight <= outline.clientHeight) return;
-    const outlineTop = outline.getBoundingClientRect().top;
-    const linkTop = activeLink.getBoundingClientRect().top;
-    const nextTop = outline.scrollTop + linkTop - outlineTop - outline.clientHeight * 0.35;
-    outline.scrollTo({ top: Math.max(0, nextTop), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-  }, [activePointId, mode, view, closedSections]);
-  useEffect(() => {
     const onHistoryChange = (event: PopStateEvent) => {
       const match = window.location.pathname.match(/^\/knowledge\/([^/]+)$/);
       selectedIdRef.current = match?.[1] || null;
@@ -652,6 +657,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setReviewProgress({});
       setReviewsReady(false);
       setNotes({});
+      activePointIdRef.current = null;
+      setFocusInitialPointId(null);
       const savedView = event.state?.workspaceView;
       setView(match ? "reader" : savedView && savedView in VIEW_TITLES && savedView !== "reader" ? savedView as View : "home");
       setFocus(false);
@@ -661,27 +668,43 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     return () => window.removeEventListener("popstate", onHistoryChange);
   }, []);
 
-  const selected = topics.find(topic => topic.id === selectedId);
+  const selected = selectedTopic;
   useEffect(() => {
     document.title = view === "reader" && selected?.title
       ? selected.title
       : `${VIEW_TITLES[view]} · Interview Master`;
   }, [view, selected?.title]);
   const effectiveReaderReturnView = readerReturnView === "library" && selected?.status === "draft" ? "drafts" : readerReturnView;
-  const publishedTopics = topics.filter(topic => topic.status === "published");
-  const draftTopics = isAdmin ? reviewableDrafts(topics, jobs, jobsLoaded) : [];
+  const publishedTopics = useMemo(() => topics.filter(topic => topic.status === "published"), [topics]);
+  const draftTopics = useMemo(() => isAdmin ? reviewableDrafts(topics, jobs, jobsLoaded) : [], [isAdmin, topics, jobs, jobsLoaded]);
   const sections = useMemo(() => points.filter(point => !point.parent_id), [points]);
   const cards = useMemo(() => points.filter(point => point.parent_id), [points]);
-  function jumpToTocTarget(event: React.MouseEvent<HTMLAnchorElement>, targetId: string) {
-    event.preventDefault();
-    const target = document.getElementById(targetId);
-    if (!target) return;
-    const offset = window.matchMedia("(max-width: 760px)").matches ? 76 : 24;
-    window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - offset, behavior: "instant" });
-    window.history.replaceState(window.history.state, "", `#${targetId}`);
-    setActivePointId(targetId);
+  const pointsBySection = useMemo(() => {
+    const grouped = new Map<string, KnowledgePoint[]>();
+    for (const point of points) {
+      if (!point.parent_id) continue;
+      const list = grouped.get(point.parent_id);
+      if (list) list.push(point);
+      else grouped.set(point.parent_id, [point]);
+    }
+    return grouped;
+  }, [points]);
+  const visualsByPoint = useMemo(() => {
+    const grouped = new Map<string, Visual[]>();
+    for (const visual of visuals) {
+      if (!visual.knowledge_point_id) continue;
+      const list = grouped.get(visual.knowledge_point_id);
+      if (list) list.push(visual);
+      else grouped.set(visual.knowledge_point_id, [visual]);
+    }
+    return grouped;
+  }, [visuals]);
+  const handleTocActiveChange = useCallback((id: string | null) => {
+    activePointIdRef.current = id;
+  }, []);
+  const handleCloseToc = useCallback(() => {
     setTocOpen(false);
-  }
+  }, []);
   const continueTopic = publishedTopics.find(topic => topic.id === lastTopicId) || publishedTopics[0];
   const recommendationPool = useMemo(() => {
     const publishedIds = new Set(topics.filter(topic => topic.status === "published").map(topic => topic.id));
@@ -712,7 +735,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setRecommendationPreferences(next);
     return true;
   }
-  async function setPointControl(id: string, action: "favorite" | "unfavorite" | "exclude" | "restore") {
+  const preferredRecommendationPoolRef = useRef(preferredRecommendationPool);
+  useEffect(() => { preferredRecommendationPoolRef.current = preferredRecommendationPool; }, [preferredRecommendationPool]);
+  const setPointControl = useCallback(async (id: string, action: "favorite" | "unfavorite" | "exclude" | "restore") => {
     if (!db) return false;
     const { error: saveError } = await db.rpc("set_point_recommendation_control", { p_point_id: id, p_action: action });
     if (saveError) { setError(`推荐设置保存失败：${saveError.message}`); return false; }
@@ -723,9 +748,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       excluded_until: action === "exclude" ? new Date(Date.now() + 7 * 86400000).toISOString() : action === "restore" ? null : previous?.excluded_until || null };
     activityRef.current = { ...activityRef.current, [id]: next };
     setPointActivity(activityRef.current);
-    if (action === "exclude" && user) showRecommendations(preferredRecommendationPool, activityRef.current, user.id);
+    if (action === "exclude" && authUserIdRef.current) showRecommendations(preferredRecommendationPoolRef.current, activityRef.current, authUserIdRef.current);
     return true;
-  }
+  }, [showRecommendations]);
   async function rateCard(pointId: string, level: ReviewLevel): Promise<ReviewUndo | null> {
     if (!db || !user) return null;
     const previous = reviewProgress[pointId] || null;
@@ -737,7 +762,6 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (recordError) setError(`掌握度已保存，复习记录保存失败：${recordError.message}`);
     setReviewProgress(current => ({ ...current, [pointId]: next }));
     setMastery(current => ({ ...current, [pointId]: level }));
-    void loadInsights();
     return { pointId, previous, recordId: record?.id || null, scheduledAt: next.next_review_at! };
   }
   async function undoCardRating(undo: ReviewUndo): Promise<boolean> {
@@ -752,7 +776,6 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     }
     setReviewProgress(current => { const next = { ...current }; if (undo.previous) next[undo.pointId] = undo.previous; else delete next[undo.pointId]; return next; });
     setMastery(current => { const next = { ...current }; if (undo.previous) next[undo.pointId] = undo.previous.mastery_level; else delete next[undo.pointId]; return next; });
-    void loadInsights();
     return true;
   }
   const categoryPathById = new Map(categoryPaths(categories).map(category => [category.id, category.path]));
@@ -767,7 +790,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setFocus(false);
     setReadingNavOpen(false);
     setPoints([]); setPointsLoad({ topicId: id, status: "loading" }); setMastery({}); setReviewProgress({}); setReviewsReady(false); setNotes({});
-    setActivePointId(pointId ? `point-${pointId}` : null); setClosedSections([]); setTocOpen(false); setMobileNavOpen(false);
+    activePointIdRef.current = pointId ? `point-${pointId}` : null;
+    setFocusInitialPointId(pointId || null);
+    setTocOpen(false); setMobileNavOpen(false);
     if (user) { window.localStorage.setItem(`im:last-topic:${user.id}`, id); window.localStorage.setItem(`im:last-topic-at:${user.id}`, new Date().toISOString()); setLastTopicId(id); setLastPointId(window.localStorage.getItem(`im:last-point:${user.id}:${id}`)); }
     window.history.replaceState({ ...window.history.state, workspaceView: view }, "");
     window.history.pushState({}, "", `/knowledge/${id}`);
@@ -809,7 +834,13 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, topicsLoad, topics]);
   useEffect(() => {
-    if (view === "reader" && !focus && pointsLoad.status === "loaded" && window.matchMedia("(max-width: 760px)").matches) queueMicrotask(() => setFocus(true));
+    if (view === "reader" && !focus && pointsLoad.status === "loaded" && window.matchMedia("(max-width: 760px)").matches) {
+      queueMicrotask(() => {
+        const currentActive = activePointIdRef.current;
+        setFocusInitialPointId(currentActive?.startsWith("point-") ? currentActive.slice(6) : null);
+        setFocus(true);
+      });
+    }
   }, [view, focus, pointsLoad.status]);
   const onPointViewed = useCallback((id: string) => {
     if (!user || !selectedId) return;
@@ -819,8 +850,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (!previous?.view_count) setTopicInsights(current => ({ ...current, [selectedId]: { ...(current[selectedId] || noInsight), viewedCount: (current[selectedId]?.viewedCount || 0) + 1, lastViewedAt: now } }));
     window.localStorage.setItem(`im:last-point:${user.id}:${selectedId}`, id);
     window.localStorage.setItem(`im:last-topic:${user.id}`, selectedId);
-    setLastTopicId(selectedId);
-    setLastPointId(id);
+    setLastTopicId(prev => prev === selectedId ? prev : selectedId);
+    setLastPointId(prev => prev === id ? prev : id);
   }, [selectedId, user]);
   const onCardSeen = useCallback((id: string) => {
     if (!db || !navigator.onLine) return;
@@ -846,16 +877,24 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     window.history.pushState({ workspaceView: next }, "", "/");
     if (initialReaderScopeActive.current) { initialReaderScopeActive.current = false; setReaderTopicIds(null); void loadAllTopics(); }
   }
+  const refreshLibrary = useCallback(async () => {
+    if (!db || !currentUserId || offline) return;
+    setLibraryRefreshing(true);
+    setError("");
+    try {
+      initialReaderScopeActive.current = false;
+      setReaderTopicIds(null);
+      await Promise.all([load({ force: true }), loadInsights({ force: true })]);
+    } finally {
+      setLibraryRefreshing(false);
+    }
+  }, [currentUserId, offline, load, loadInsights]);
   async function loadAllTopics() {
     if (!db) return;
     if (!navigator.onLine) { await load(); return; }
-    setTopicsLoad("loading");
-    setInsightsStatus("loading");
-    const { data, error: loadError } = await db.from("topics").select("*").order("created_at", { ascending: false });
-    if (loadError) { setTopicsLoad("error"); setError(loadError.message); return; }
-    setTopics(data as Topic[]);
-    setTopicsLoad("loaded");
-    await loadInsights();
+    if (!hasCachedTopicsRef.current) setTopicsLoad("loading");
+    if (!hasCachedInsightsRef.current) setInsightsStatus("loading");
+    await Promise.all([load({ force: true }), loadInsights({ force: true })]);
   }
   useEffect(() => {
     if (view === "reader" || !currentUserId || !initialReaderScopeActive.current) return;
@@ -881,7 +920,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     const { data, error: saveError } = await db.from("topics").insert({ title, user_id: user.id, generation_status: "completed" }).select("id").single();
     setBusy(false);
     if (saveError) { setError(saveError.message); return; }
-    await load(); openTopic(data.id);
+    await load({ force: true }); openTopic(data.id);
   }
   async function generate(titles: string[]): Promise<{ createdCount: number; skippedTitles: string[]; failedTitles: string[] } | null> {
     if (!db || isAdmin !== true) return null;
@@ -977,15 +1016,21 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (deleteError) { setError(deleteError.message); return; }
     await loadJobs();
   }
-  async function updatePoint(point: KnowledgePoint, content: string) {
+  const updatePoint = useCallback(async (point: KnowledgePoint, content: string) => {
     if (!db || isAdmin !== true) return false;
     const normalized = normalizeMarkdown(content, true);
     const { error: saveError } = await db.from("knowledge_points").update({ content_md: normalized, verification_status: "checked" }).eq("id", point.id);
     if (saveError) { setError(saveError.message); return false; }
     setPoints(previous => previous.map(item => item.id === point.id ? { ...item, content_md: normalized, verification_status: "checked" } : item));
+    if (point.parent_id && point.verification_status === "verified") {
+      setTopicInsights(current => {
+        const entry = current[point.topic_id];
+        return entry ? { ...current, [point.topic_id]: { ...entry, verifiedCount: Math.max(0, entry.verifiedCount - 1) } } : current;
+      });
+    }
     return true;
-  }
-  async function generateFollowupAnswer(point: KnowledgePoint, question: string): Promise<string | null> {
+  }, [isAdmin]);
+  const generateFollowupAnswer = useCallback(async (point: KnowledgePoint, question: string): Promise<string | null> => {
     if (!db || isAdmin !== true || offline) return null;
     try {
       const response = await postGenerationRequest(db, "/api/interview-question-answer", { pointId: point.id, question }, AbortSignal.timeout(75000));
@@ -994,20 +1039,28 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setPoints(previous => previous.map(item => item.id === point.id ? { ...item, interview_question_answers: { ...item.interview_question_answers, [question]: result.answer! } } : item));
       return result.answer;
     } catch (error) { setError(error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError") ? "追问答案生成超时，请重试" : error instanceof Error ? error.message : "追问答案生成失败"); return null; }
-  }
-  async function verifyPoint(point: KnowledgePoint) {
+  }, [isAdmin, offline]);
+  const verifyPoint = useCallback(async (point: KnowledgePoint) => {
     if (!db || isAdmin !== true) return;
     const { error: saveError } = await db.from("knowledge_points").update({ verification_status: "verified" }).eq("id", point.id);
     if (saveError) setError(saveError.message);
-    else { setPoints(previous => previous.map(item => item.id === point.id ? { ...item, verification_status: "verified" } : item)); void loadInsights(); }
-  }
-  async function saveNote(sectionId: string, content: string) {
-    if (!db || !user) return false;
-    const { error: saveError } = await db.from("user_point_notes").upsert({ user_id: user.id, knowledge_point_id: sectionId, content_md: content, updated_at: new Date().toISOString() }, { onConflict: "user_id,knowledge_point_id" });
+    else {
+      setPoints(previous => previous.map(item => item.id === point.id ? { ...item, verification_status: "verified" } : item));
+      if (point.parent_id && point.verification_status !== "verified") {
+        setTopicInsights(current => {
+          const entry = current[point.topic_id];
+          return entry ? { ...current, [point.topic_id]: { ...entry, verifiedCount: entry.verifiedCount + 1 } } : current;
+        });
+      }
+    }
+  }, [isAdmin]);
+  const saveNote = useCallback(async (sectionId: string, content: string) => {
+    if (!db || !currentUserId) return false;
+    const { error: saveError } = await db.from("user_point_notes").upsert({ user_id: currentUserId, knowledge_point_id: sectionId, content_md: content, updated_at: new Date().toISOString() }, { onConflict: "user_id,knowledge_point_id" });
     if (saveError) { setError(saveError.message); return false; }
     setNotes(previous => ({ ...previous, [sectionId]: content }));
     return true;
-  }
+  }, [currentUserId]);
   async function updateTopicCategory(categoryId: string | null) {
     if (!db || !user || isAdmin !== true || !selected || offline) return false;
     if (categoryId && !categories.some(category => category.id === categoryId && category.user_id === user.id)) return false;
@@ -1037,7 +1090,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (existing?.length) { setError("知识库已有同名专题，无法重复发布。"); return; }
     const { error: saveError } = await db.from("topics").update({ status: "published" }).eq("id", selected.id).eq("status", "draft");
     if (saveError) setError(saveError.message);
-    else await load();
+    else await load({ force: true });
   }
   async function deleteDraft(topic: Topic) {
     if (!db || isAdmin !== true || topic.status !== "draft") return;
@@ -1058,7 +1111,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       if (cleanupError) setError(`草稿已删除，但任务记录清理失败：${cleanupError.message}`);
     }
     if (selectedId === topic.id) { selectedIdRef.current = null; setSelectedId(null); navigate("drafts"); }
-    await Promise.all([load(), loadJobs(), loadInsights()]);
+    await Promise.all([load({ force: true }), loadJobs(), loadInsights({ force: true })]);
   }
 
   async function deletePublishedTopic(topic: Topic) {
@@ -1089,7 +1142,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       }
       if (selectedId === topic.id) { selectedIdRef.current = null; setSelectedId(null); navigate("library"); }
       if (result.cleanupWarning || offlineWarning) setError([result.cleanupWarning, offlineWarning].filter(Boolean).join("；"));
-      void Promise.all([loadJobs(), loadInsights()]);
+      void Promise.all([loadJobs(), loadInsights({ force: true })]);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "删除专题失败"); }
     finally { setDeletingTopicId(null); }
   }
@@ -1098,7 +1151,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   if (!db) return <div className="center-screen setup"><div className="brand-mark">IM</div><h1>Interview Master</h1><p>先配置 Supabase 环境变量并执行数据库迁移，即可开始使用。</p><code>NEXT_PUBLIC_SUPABASE_URL · NEXT_PUBLIC_SUPABASE_ANON_KEY</code></div>;
   if (!user) return <AuthScreen />;
 
-  return <div className={`shell shell-view-${view} ${navCollapsed ? "shell-nav-collapsed" : ""} ${view === "reader" ? "shell-reading" : ""} ${readingNavOpen ? "shell-reading-nav-open" : ""} ${focus ? "shell-focus" : ""} ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
+  const cardReviewActive = view === "reader" && !focus && !!selected && mode === "cards" && reviewsReady;
+  return <div className={`shell shell-view-${view} ${navCollapsed ? "shell-nav-collapsed" : ""} ${view === "reader" ? "shell-reading" : ""} ${readingNavOpen ? "shell-reading-nav-open" : ""} ${focus ? "shell-focus" : ""} ${cardReviewActive ? "shell-card-review" : ""} ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
     {mobileNavOpen && <button className="mobile-nav-backdrop" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />}
     <aside className="app-sidebar" aria-label="侧栏导航"><button className="mobile-sidebar-close" onClick={() => setMobileNavOpen(false)} aria-label="关闭侧栏">×</button><button className="nav-collapse" onClick={() => setNavCollapsed(value => !value)} aria-label={navCollapsed || focus ? "展开主导航" : "折叠主导航"} title={navCollapsed || focus ? "展开主导航" : "折叠主导航"}>{navCollapsed || focus ? "»" : "«"}</button>
       <button className="brand" onClick={() => navigate("home")}><span className="brand-mark">IM</span><span>Interview<br /><strong>Master</strong></span></button>
@@ -1166,16 +1220,16 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
           {publishedTopics.length ? <div className="recent-list">{publishedTopics.slice(0, 4).map(topic => <TopicTile key={topic.id} topic={topic} category={categoryName(topic.category_id)} onOpen={() => openTopic(topic.id)} />)}</div> : <div className="empty">发布的专题会出现在这里。</div>}
         </div>{isAdmin && <aside className="home-aside"><h2>今日待处理</h2><p>从待审核内容继续整理，再回到知识库阅读。</p><button onClick={() => navigate("drafts")}><strong>{draftTopics.length}</strong><span>份待检查草稿</span><b>查看草稿 →</b></button><button onClick={() => setTaskDrawerOpen(true)}><strong>{jobs.filter(job => job.status === "pending" || job.status === "running").length}</strong><span>项生成任务</span><b>查看任务 →</b></button><button className="aside-create" onClick={() => navigate("create")}>＋ 创建知识专题</button></aside>}</div>
       </section>}
-      {view === "library" && <LibraryPanel topics={publishedTopics} drafts={draftTopics} categories={categories} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} searchPoints={searchPoints} query={query} categoryName={categoryName} canManage={isAdmin === true && !offline} userId={user.id} onCategoriesChanged={load} onOpen={(id, ids) => { setReaderTopicIds(ids); openTopic(id); }} onDelete={topic => void deletePublishedTopic(topic)} deletingTopicId={deletingTopicId} />}
+      {view === "library" && <LibraryPanel topics={publishedTopics} drafts={draftTopics} categories={categories} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} searchPoints={searchPoints} query={query} categoryName={categoryName} canManage={isAdmin === true && !offline} userId={user.id} refreshing={libraryRefreshing} onRefresh={offline ? undefined : () => void refreshLibrary()} onCategoriesChanged={() => load({ force: true })} onOpen={(id, ids) => { setReaderTopicIds(ids); openTopic(id); }} onDelete={topic => void deletePublishedTopic(topic)} deletingTopicId={deletingTopicId} />}
       {view === "favorites" && <FavoritesPanel points={searchPoints} activities={pointActivity} topics={topics} categories={categories} status={insightsStatus === "error" || topicsLoad === "error" ? "error" : insightsStatus === "loaded" && topicsLoad === "loaded" ? "loaded" : "loading"} categoryName={categoryName} onOpen={openTopic} onRemove={id => setPointControl(id, "unfavorite")} onBrowse={() => navigate("library")} />}
       {view === "notes" && <NotesPanel userId={user.id} topics={topics} categoryName={categoryName} onOpen={(topicId, chapterId) => openTopic(topicId, undefined, chapterId)} />}
       {view === "browse" && (insightsStatus === "loaded" && recommendationPreferencesReady ? <CasualCards userId={user.id} points={preferredRecommendationPool} activities={pointActivity} topics={publishedTopics} categories={categories} offline={offline} onSeen={onCardSeen} onControl={setPointControl} onExit={() => navigate("home")} onOpenTopic={id => openTopic(id)} /> : <div className="page-wrap empty" role="status">{insightsStatus === "error" ? "知识卡片暂时无法加载，请刷新页面重试。" : "正在准备知识卡片…"}</div>)}
-      {view === "profile" && <ProfilePanel email={user.email || "离线阅读"} topics={publishedTopics} categories={categories} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} offlineTopics={offlineTopics} onOpen={openTopic} onSignOut={() => { window.localStorage.removeItem("im:offline-identity"); authUserIdRef.current = null; setUser(null); setOfflineTopics([]); setSavedOfflineIds([]); setTopics([]); void db?.auth.signOut({ scope: "local" }); }} />}
+      {view === "profile" && <ProfilePanel email={user.email || "离线阅读"} topics={publishedTopics} categories={categories} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} offlineTopics={offlineTopics} onOpen={openTopic} onSignOut={() => { clearLibraryCache(user.id); window.localStorage.removeItem("im:offline-identity"); authUserIdRef.current = null; setUser(null); setOfflineTopics([]); setSavedOfflineIds([]); setTopics([]); void db?.auth.signOut({ scope: "local" }); }} />}
       {view === "drafts" && isAdmin && <DraftPanel topics={draftTopics} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} onOpen={openTopic} onCreate={() => navigate("create")} onDelete={topic => void deleteDraft(topic)} />}
       {view === "create" && isAdmin && <CreatePanel busy={busy} groups={modelGroups} groupsStatus={modelGroupsStatus} selectedGroupId={selectedModelGroupId} onSelectGroup={selectModelGroup} onSaveGroup={saveModelGroup} onGenerate={generate} onManual={createManual} onViewTasks={() => setTaskDrawerOpen(true)} />}
-      {view === "reader" && focus && selected && mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded" && <FocusReader topic={selected} category={categoryName(selected.category_id)} sections={sections} points={points} visuals={visuals} notes={notes} userId={user.id} initialPointId={activePointId?.startsWith("point-") ? activePointId.slice(6) : null} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} savedOffline={savedOfflineIds.includes(selected.id)} onToggleOffline={() => void toggleOfflineTopic()} onOpenMenu={() => setMobileNavOpen(true)} backLabel={effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"} onBack={() => navigate(effectiveReaderReturnView)} canGenerateAnswers={isAdmin === true && !offline} canManageVisuals={isAdmin === true && !offline} onGenerateAnswer={generateFollowupAnswer} onExit={pointId => { setFocus(false); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "auto", block: "start" })); }} />}
+      {view === "reader" && focus && selected && mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded" && <FocusReader topic={selected} category={categoryName(selected.category_id)} sections={sections} points={points} visuals={visuals} notes={notes} userId={user.id} initialPointId={focusInitialPointId} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} savedOffline={savedOfflineIds.includes(selected.id)} onToggleOffline={() => void toggleOfflineTopic()} onOpenMenu={() => setMobileNavOpen(true)} backLabel={effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"} onBack={() => navigate(effectiveReaderReturnView)} canGenerateAnswers={isAdmin === true && !offline} canManageVisuals={isAdmin === true && !offline} onGenerateAnswer={generateFollowupAnswer} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setFocus(false); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); }} />}
       {view === "reader" && focus && selected && pointsLoad.status !== "loaded" && (pointsLoad.status === "error" ? <div className="reader-load-error">专题内容加载失败。<button className="text-btn" onClick={() => setFocus(false)}>返回专题页</button></div> : <ReaderLoading full />)}
-      {view === "reader" && !focus && <section className={`reader ${focus ? "reader-focus" : ""} ${mobileTopicsOpen ? "reader-mobile-topics-open" : ""}`}><aside className="reader-left"><button className="back-link" onClick={() => navigate(effectiveReaderReturnView)}>← 返回{effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"}</button><h3>{readerTopicIds ? "专题列表" : "切换专题"}</h3>{(selected?.status === "draft" ? draftTopics : readerTopicIds ? readerTopicIds.map(id => publishedTopics.find(topic => topic.id === id)).filter((topic): topic is Topic => !!topic) : publishedTopics).map(topic => <button key={topic.id} className={`reader-topic ${topic.id === selectedId ? "selected" : ""}`} title={topic.title} onClick={() => { openTopic(topic.id); setMobileTopicsOpen(false); }}><span>{topic.title}</span></button>)}</aside><div className="reader-body">{selected ? <><div className="reader-toolbar"><TopicCategoryEditor key={selected.id} categoryId={selected.category_id} categories={categories} canEdit={isAdmin === true && !offline && selected.user_id === user.id} onSave={updateTopicCategory} /><div className="reader-toolbar-actions"><button className="reader-nav-toggle" onClick={() => setReadingNavOpen(value => !value)} aria-expanded={readingNavOpen}>{readingNavOpen ? "隐藏导航" : "显示导航"}</button><button disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded"} onClick={() => { setMode("read"); setFocus(true); }}>专注阅读</button><button className="topics-mobile-toggle" onClick={() => setMobileTopicsOpen(value => !value)} aria-expanded={mobileTopicsOpen}>切换专题</button><button className="toc-mobile-toggle" onClick={() => setTocOpen(value => !value)} aria-expanded={tocOpen}>当前专题目录</button><button className="reader-top-toggle" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button></div></div><div className="reader-heading"><h1>{selected.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} /><p>{selected.summary || "开始整理这份专题，为知识点添加自己的理解。"}</p><div className="reader-actions"><button className={mode === "read" ? "tab active" : "tab"} onClick={() => setMode("read")}>专题阅读</button><button className={mode === "cards" ? "tab active" : "tab"} disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded" || cards.length === 0 || !reviewsReady} onClick={() => { setMode("cards"); window.scrollTo({ top: 0, behavior: "instant" }); }}>知识点复习</button>{isAdmin && <button className="visual-reader-btn" onClick={() => router.push("/visuals?topic=" + selected.id)}>视觉增强</button>}{isAdmin && selected.status === "published" && <button className="regenerate-reader-btn" disabled={regeneratingTopicId === selected.id || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void regeneratePublishedTopic(selected)}>{regeneratingTopicId === selected.id ? "提交中…" : "重新生成"}</button>}{isAdmin && !offline && selected.status === "published" && <button className="delete-reader-btn" disabled={!!deletingTopicId} onClick={() => void deletePublishedTopic(selected)}>{deletingTopicId === selected.id ? "删除中…" : "删除专题"}</button>}{isAdmin && selected.status === "draft" && <button className="publish-btn" onClick={publish}>发布到知识库</button>}{isAdmin && selected.status === "draft" && <button className="delete-reader-btn" disabled={jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void deleteDraft(selected)}>删除草稿</button>}</div></div>{mode === "read" ? <div className="article">{pointsLoad.topicId !== selectedId || pointsLoad.status === "loading" ? <ReaderLoading /> : pointsLoad.status === "error" ? <div className="reader-load-error">知识点加载失败，请稍后重试或重新打开专题。</div> : sections.length ? sections.map((section, sectionIndex) => <section key={section.id} id={`section-${section.id}`}><span className="chapter-kicker">章节 {String(sectionIndex + 1).padStart(2, "0")}</span><h2>{section.title}</h2>{points.filter(point => point.parent_id === section.id).map(point => <PointBlock key={point.id} point={point} visuals={visuals.filter(visual => visual.knowledge_point_id === point.id)} activity={pointActivity[point.id]} canEdit={isAdmin === true} mastery={mastery[point.id] || 0} onSave={updatePoint} onVerify={verifyPoint} onControl={setPointControl} onGenerateAnswer={generateFollowupAnswer} />)}<ChapterNote section={section} note={notes[section.id] || ""} onSave={saveNote} /></section>) : ((!jobsLoaded && (selected.generation_status === "pending" || selected.generation_status === "running")) || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))) ? <div className="reader-waiting" role="status"><span className="reader-waiting-dot" />正在生成专题内容，完成后会自动显示在这里。</div> : <div className="empty">这个专题还没有知识点。可以先创建内容，生成任务完成后也会自动显示在这里。</div>}</div> : !reviewsReady ? <ReaderLoading /> : <CardReview topic={selected} category={categoryName(selected.category_id)} sections={sections} points={cards} notes={notes} progress={reviewProgress} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} onSaveNote={saveNote} onRate={rateCard} onUndo={undoCardRating} onExit={pointId => { setMode("read"); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); else window.scrollTo({ top: 0, behavior: "instant" }); }} />}</> : topicsLoad === "loading" ? <ReaderLoading full /> : topicsLoad === "error" ? <div className="reader-load-error">专题加载失败，请稍后重试。</div> : <div className="empty">找不到这个专题，或你没有访问权限。</div>}</div><aside className={`reader-right ${tocOpen ? "toc-open" : ""}`} aria-label="当前专题目录"><h3>当前专题目录</h3>{sections.map(section => <div className="toc-section" key={section.id}><div className="toc-section-head"><a className={activePointId === `section-${section.id}` || points.some(point => point.parent_id === section.id && activePointId === `point-${point.id}`) ? "active" : ""} href={`#section-${section.id}`} onClick={event => jumpToTocTarget(event, `section-${section.id}`)}>{section.title}</a><button onClick={() => setClosedSections(previous => previous.includes(section.id) ? previous.filter(id => id !== section.id) : [...previous, section.id])} aria-label={`${closedSections.includes(section.id) ? "展开" : "折叠"}${section.title}`} aria-expanded={!closedSections.includes(section.id)}>{closedSections.includes(section.id) ? "+" : "−"}</button></div>{!closedSections.includes(section.id) && points.filter(point => point.parent_id === section.id).map(point => <a className={`toc-point ${activePointId === `point-${point.id}` ? "active" : ""} ${mastery[point.id] >= 3 ? "mastered" : mastery[point.id] > 0 ? "weak" : ""}`} key={point.id} href={`#point-${point.id}`} onClick={event => jumpToTocTarget(event, `point-${point.id}`)}><span>{point.title}</span>{mastery[point.id] > 0 && <i aria-label={mastery[point.id] >= 3 ? "已掌握" : "薄弱知识点"} />}</a>)}</div>)}<div className="reader-note"></div></aside></section>}
+      {view === "reader" && !focus && <section className={`reader reader-mode-${mode} ${focus ? "reader-focus" : ""} ${mobileTopicsOpen ? "reader-mobile-topics-open" : ""}`}><aside className="reader-left"><button className="back-link" onClick={() => navigate(effectiveReaderReturnView)}>← 返回{effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"}</button><h3>{readerTopicIds ? "专题列表" : "切换专题"}</h3>{(selected?.status === "draft" ? draftTopics : readerTopicIds ? readerTopicIds.map(id => publishedTopics.find(topic => topic.id === id)).filter((topic): topic is Topic => !!topic) : publishedTopics).map(topic => <button key={topic.id} className={`reader-topic ${topic.id === selectedId ? "selected" : ""}`} title={topic.title} onClick={() => { openTopic(topic.id); setMobileTopicsOpen(false); }}><span>{topic.title}</span></button>)}</aside><div className="reader-body">{selected ? <><div className="reader-toolbar"><TopicCategoryEditor key={selected.id} categoryId={selected.category_id} categories={categories} canEdit={isAdmin === true && !offline && selected.user_id === user.id} onSave={updateTopicCategory} /><div className="reader-toolbar-actions"><button className="reader-nav-toggle" onClick={() => setReadingNavOpen(value => !value)} aria-expanded={readingNavOpen}>{readingNavOpen ? "隐藏导航" : "显示导航"}</button><button disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded"} onClick={() => { const currentActive = activePointIdRef.current; setFocusInitialPointId(currentActive?.startsWith("point-") ? currentActive.slice(6) : null); setMode("read"); setFocus(true); }}>专注阅读</button><button className="topics-mobile-toggle" onClick={() => setMobileTopicsOpen(value => !value)} aria-expanded={mobileTopicsOpen}>切换专题</button><button className="toc-mobile-toggle" onClick={() => setTocOpen(value => !value)} aria-expanded={tocOpen}>当前专题目录</button><button className="reader-top-toggle" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button></div></div><div className="reader-heading"><h1>{selected.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} /><p>{selected.summary || "开始整理这份专题，为知识点添加自己的理解。"}</p><div className="reader-actions"><button className={mode === "read" ? "tab active" : "tab"} onClick={() => setMode("read")}>专题阅读</button><button className={mode === "cards" ? "tab active" : "tab"} disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded" || cards.length === 0 || !reviewsReady} onClick={() => { setMode("cards"); window.scrollTo({ top: 0, behavior: "instant" }); }}>知识点复习</button>{isAdmin && <button className="visual-reader-btn" onClick={() => router.push("/visuals?topic=" + selected.id)}>视觉增强</button>}{isAdmin && selected.status === "published" && <button className="regenerate-reader-btn" disabled={regeneratingTopicId === selected.id || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void regeneratePublishedTopic(selected)}>{regeneratingTopicId === selected.id ? "提交中…" : "重新生成"}</button>}{isAdmin && !offline && selected.status === "published" && <button className="delete-reader-btn" disabled={!!deletingTopicId} onClick={() => void deletePublishedTopic(selected)}>{deletingTopicId === selected.id ? "删除中…" : "删除专题"}</button>}{isAdmin && selected.status === "draft" && <button className="publish-btn" onClick={publish}>发布到知识库</button>}{isAdmin && selected.status === "draft" && <button className="delete-reader-btn" disabled={jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void deleteDraft(selected)}>删除草稿</button>}</div></div>{mode === "read" ? <div className="article">{pointsLoad.topicId !== selectedId || pointsLoad.status === "loading" ? <ReaderLoading /> : pointsLoad.status === "error" ? <div className="reader-load-error">知识点加载失败，请稍后重试或重新打开专题。</div> : sections.length ? sections.map((section, sectionIndex) => <section key={section.id} id={`section-${section.id}`}><span className="chapter-kicker">章节 {String(sectionIndex + 1).padStart(2, "0")}</span><h2>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <PointBlock key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} isFavorite={!!pointActivity[point.id]?.is_favorite} excludedUntil={pointActivity[point.id]?.excluded_until || null} canEdit={isAdmin === true} mastery={mastery[point.id] || 0} onSave={updatePoint} onVerify={verifyPoint} onControl={setPointControl} onGenerateAnswer={generateFollowupAnswer} />)}<ChapterNote section={section} note={notes[section.id] || ""} onSave={saveNote} /></section>) : ((!jobsLoaded && (selected.generation_status === "pending" || selected.generation_status === "running")) || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))) ? <div className="reader-waiting" role="status"><span className="reader-waiting-dot" />正在生成专题内容，完成后会自动显示在这里。</div> : <div className="empty">这个专题还没有知识点。可以先创建内容，生成任务完成后也会自动显示在这里。</div>}</div> : !reviewsReady ? <ReaderLoading /> : <CardReview topic={selected} category={categoryName(selected.category_id)} sections={sections} points={cards} notes={notes} progress={reviewProgress} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} onSaveNote={saveNote} onRate={rateCard} onUndo={undoCardRating} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setMode("read"); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); else window.scrollTo({ top: 0, behavior: "instant" }); }} />}</> : topicsLoad === "loading" ? <ReaderLoading full /> : topicsLoad === "error" ? <div className="reader-load-error">专题加载失败，请稍后重试。</div> : <div className="empty">找不到这个专题，或你没有访问权限。</div>}</div><ReaderToc key={selectedId || "none"} sections={sections} pointsBySection={pointsBySection} mastery={mastery} tocOpen={tocOpen} active={mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded"} initialTargetId={activePointIdRef.current} onActiveChange={handleTocActiveChange} onCloseToc={handleCloseToc} /></section>}
       {view === "reader" && mode === "read" && pointsLoad.status === "loaded" && !offline && <ReadingActivityTracker key={`${selectedId}:${focus}`} onViewed={onPointViewed} />}
     </main><nav className="mobile-nav" aria-label="手机导航"><button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}><span aria-hidden="true">⌂</span>首页</button><button className={view === "library" ? "active" : ""} onClick={() => navigate("library")}><span aria-hidden="true">▤</span>知识库</button><button className={view === "browse" ? "active" : ""} onClick={() => navigate("browse")}><span aria-hidden="true">▧</span>卡片</button><button className={view === "profile" ? "active" : ""} onClick={() => navigate("profile")}><span aria-hidden="true">◉</span>我的</button></nav>
     {isAdmin && taskDrawerOpen && <TaskDrawer jobs={jobs} modelGroups={modelGroups} modelGroupsStatus={modelGroupsStatus} selectedModelGroupId={selectedModelGroupId} onSelectModelGroup={selectModelGroup} onClose={() => setTaskDrawerOpen(false)} onOpen={id => { setTaskDrawerOpen(false); openTopic(id); }} onRetry={retryJob} onRetryAll={() => void retryAllJobs()} retryAllProgress={retryAllProgress} onDelete={job => void deleteJob(job)} retryingJobId={retryingJobId} />}
@@ -1247,7 +1301,7 @@ function JobItem({ job, onOpen, onRetry, onDelete, retrying, canRetry, bulkRetry
   return <article className={`task-row task-${job.status}`}><div className="task-row-top"><span className={`job-dot ${job.status}`} aria-hidden="true" /><strong>{job.input_title}</strong><span className={`job-list-status ${job.status}`}>{label}</span></div><p>{job.status === "failed" ? job.raw_output?.stage === "duplicate_title" ? detail : "生成未完成，可以重新尝试。" : detail}</p><div className="task-row-bottom"><time>{new Date(job.created_at).toLocaleString("zh-CN")}</time>{job.status === "failed" ? <div className="task-row-actions"><button className="task-retry" disabled={retrying || !canRetry} onClick={() => onRetry(job)}>{retrying ? "重试中…" : "重新生成"}</button>{!job.raw_output?.regeneration && <button className="task-delete" disabled={retrying || bulkRetrying} onClick={() => onDelete(job)}>删除任务</button>}</div> : job.status === "completed" && job.topic_id ? <button onClick={() => onOpen(job.topic_id!)}>打开专题 →</button> : null}</div>{job.status === "failed" && <details className="task-error-details"><summary>查看错误详情</summary><p>{detail}</p></details>}</article>;
 }
 
-const noInsight: TopicInsight = { pointCount: 0, verifiedCount: 0, ratedCount: 0, masteredCount: 0, weakCount: 0, viewedCount: 0, lastViewedAt: null, lastReviewedAt: null };
+const noInsight: TopicInsight = { pointCount: 0, verifiedCount: 0, viewedCount: 0, lastViewedAt: null };
 
 function studyDate(value: string | null) {
   if (!value) return "尚未阅读";
@@ -1297,7 +1351,7 @@ function ProfilePanel({ email, topics, categories, insights, insightsStatus, top
   </section>;
 }
 
-function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, topicsStatus, searchPoints, query, categoryName, canManage, userId, onCategoriesChanged, onOpen, onDelete, deletingTopicId }: { topics: Topic[]; drafts: Topic[]; categories: Category[]; insights: Record<string, TopicInsight>; insightsStatus: "loading" | "loaded" | "error"; topicsStatus: "loading" | "loaded" | "error"; searchPoints: SearchPoint[]; query: string; categoryName: (id: string | null) => string; canManage: boolean; userId: string; onCategoriesChanged: () => Promise<void>; onOpen: (id: string, ids: string[]) => void; onDelete: (topic: Topic) => void; deletingTopicId: string | null }) {
+function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, topicsStatus, searchPoints, query, categoryName, canManage, userId, refreshing, onRefresh, onCategoriesChanged, onOpen, onDelete, deletingTopicId }: { topics: Topic[]; drafts: Topic[]; categories: Category[]; insights: Record<string, TopicInsight>; insightsStatus: "loading" | "loaded" | "error"; topicsStatus: "loading" | "loaded" | "error"; searchPoints: SearchPoint[]; query: string; categoryName: (id: string | null) => string; canManage: boolean; userId: string; refreshing?: boolean; onRefresh?: () => void; onCategoriesChanged: () => Promise<void>; onOpen: (id: string, ids: string[]) => void; onDelete: (topic: Topic) => void; deletingTopicId: string | null }) {
   const [currentTime, setCurrentTime] = useState(0);
   useEffect(() => { queueMicrotask(() => setCurrentTime(Date.now())); }, []);
   const [showBackToTop, setShowBackToTop] = useState(false);
@@ -1309,63 +1363,72 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
   }, []);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [readingFilter, setReadingFilter] = useState("all");
-  const [sort, setSort] = useState("recent");
+  const [sort, setSort] = useState<LibrarySort>(DEFAULT_LIBRARY_SORT);
   const [layout, setLayout] = useState<"list" | "grid">("list");
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [lastRandomTopicId, setLastRandomTopicId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(LIBRARY_BATCH_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const searchTerm = query.trim().toLocaleLowerCase();
-  const matchingPointTopics = new Set(searchTerm ? searchPoints.filter(point => point.title.toLocaleLowerCase().includes(searchTerm)).map(point => point.topic_id) : []);
-  const matchingDrafts = searchTerm ? drafts.filter(topic => topic.title.toLocaleLowerCase().includes(searchTerm) || !!topic.summary?.toLocaleLowerCase().includes(searchTerm) || categoryName(topic.category_id).toLocaleLowerCase().includes(searchTerm) || matchingPointTopics.has(topic.id)) : [];
-  const categoryById = new Map(categories.map(category => [category.id, category]));
-  function ancestorIds(id: string | null): string[] {
-    const ids: string[] = [];
-    while (id && categoryById.has(id) && !ids.includes(id)) {
-      ids.push(id);
-      id = categoryById.get(id)!.parent_id;
+  const matchingPointTopics = useMemo(
+    () => new Set(searchTerm ? searchPoints.filter(point => point.title.toLocaleLowerCase().includes(searchTerm)).map(point => point.topic_id) : []),
+    [searchPoints, searchTerm],
+  );
+  const matchingDrafts = useMemo(
+    () => searchTerm ? drafts.filter(topic => topic.title.toLocaleLowerCase().includes(searchTerm) || !!topic.summary?.toLocaleLowerCase().includes(searchTerm) || categoryName(topic.category_id).toLocaleLowerCase().includes(searchTerm) || matchingPointTopics.has(topic.id)) : [],
+    [categoryName, drafts, matchingPointTopics, searchTerm],
+  );
+  const { ancestorIdsByTopic, categoryCounts, availableCategories } = useMemo(() => {
+    const categoryById = new Map(categories.map(category => [category.id, category]));
+    function ancestorIds(id: string | null): string[] {
+      const ids: string[] = [];
+      while (id && categoryById.has(id) && !ids.includes(id)) {
+        ids.push(id);
+        id = categoryById.get(id)!.parent_id;
+      }
+      return ids;
     }
-    return ids;
-  }
-  const categoryCounts = new Map<string, number>();
-  for (const topic of topics) {
-    const ids = ancestorIds(topic.category_id);
-    for (const id of ids.length ? ids : ["uncategorized"]) categoryCounts.set(id, (categoryCounts.get(id) || 0) + 1);
-  }
-  const availableCategories = categories.filter(category => categoryCounts.has(category.id));
-  const visible = topics.filter(topic => {
-    const insight = insights[topic.id] || noInsight;
-    const search = query.trim().toLocaleLowerCase();
-    if (search && !topic.title.toLocaleLowerCase().includes(search) && !topic.summary?.toLocaleLowerCase().includes(search) && !categoryName(topic.category_id).toLocaleLowerCase().includes(search) && !matchingPointTopics.has(topic.id)) return false;
-    const topicCategories = ancestorIds(topic.category_id);
-    if (categoryFilter === "uncategorized" && topicCategories.length) return false;
-    if (categoryFilter !== "all" && categoryFilter !== "uncategorized" && !topicCategories.includes(categoryFilter)) return false;
-    if (readingFilter === "unread" && insight.viewedCount > 0) return false;
-    if (readingFilter === "started" && insight.viewedCount === 0) return false;
-    if (readingFilter === "less" && !(insight.viewedCount > 0 && insight.lastViewedAt && currentTime - Date.parse(insight.lastViewedAt) > 14 * 86400000)) return false;
-    return true;
-  }).sort((a, b) => {
-    if (sort === "title" || sort === "title_desc") {
-      const order = a.title.localeCompare(b.title, "zh-CN");
-      return sort === "title_desc" ? -order : order;
+    const counts = new Map<string, number>();
+    const byTopic = new Map<string, string[]>();
+    for (const topic of topics) {
+      const ids = ancestorIds(topic.category_id);
+      byTopic.set(topic.id, ids);
+      for (const id of ids.length ? ids : ["uncategorized"]) counts.set(id, (counts.get(id) || 0) + 1);
     }
-    const aDate = sort.startsWith("created") ? a.created_at : insights[a.id]?.lastViewedAt || a.created_at;
-    const bDate = sort.startsWith("created") ? b.created_at : insights[b.id]?.lastViewedAt || b.created_at;
-    const order = aDate.localeCompare(bDate);
-    return sort.endsWith("_asc") ? order : -order;
-  });
-  const displayed = visible.slice(0, visibleCount);
-  const scopeIds = visible.map(topic => topic.id);
+    return {
+      ancestorIdsByTopic: byTopic,
+      categoryCounts: counts,
+      availableCategories: categories.filter(category => counts.has(category.id)),
+    };
+  }, [categories, topics]);
+  const visible = useMemo(() => {
+    const filtered = topics.filter(topic => {
+      const insight = insights[topic.id] || noInsight;
+      if (searchTerm && !topic.title.toLocaleLowerCase().includes(searchTerm) && !topic.summary?.toLocaleLowerCase().includes(searchTerm) && !categoryName(topic.category_id).toLocaleLowerCase().includes(searchTerm) && !matchingPointTopics.has(topic.id)) return false;
+      const topicCategories = ancestorIdsByTopic.get(topic.id) || [];
+      if (categoryFilter === "uncategorized" && topicCategories.length) return false;
+      if (categoryFilter !== "all" && categoryFilter !== "uncategorized" && !topicCategories.includes(categoryFilter)) return false;
+      if (readingFilter === "unread" && insight.viewedCount > 0) return false;
+      if (readingFilter === "started" && insight.viewedCount === 0) return false;
+      if (readingFilter === "less" && !(insight.viewedCount > 0 && insight.lastViewedAt && currentTime - Date.parse(insight.lastViewedAt) > 14 * 86400000)) return false;
+      return true;
+    });
+    return sortLibraryTopics(filtered, sort, insights);
+  }, [ancestorIdsByTopic, categoryFilter, categoryName, currentTime, insights, matchingPointTopics, readingFilter, searchTerm, sort, topics]);
+  const canShowTopics = topicsStatus === "loaded" && (insightsStatus === "loaded" || canRenderLibraryWithoutInsights(readingFilter, sort));
+  const hasLoadError = topicsStatus === "error" || (!canShowTopics && insightsStatus === "error");
+  const displayed = useMemo(() => visible.slice(0, visibleCount), [visible, visibleCount]);
+  const scopeIds = useMemo(() => visible.map(topic => topic.id), [visible]);
   useEffect(() => { queueMicrotask(() => setVisibleCount(LIBRARY_BATCH_SIZE)); }, [query, categoryFilter, readingFilter, sort]);
   useEffect(() => {
     const sentinel = loadMoreRef.current;
-    if (!sentinel || visibleCount >= visible.length) return;
+    if (!sentinel || !canShowTopics || visibleCount >= visible.length) return;
     const observer = new IntersectionObserver(entries => {
       if (entries[0]?.isIntersecting) setVisibleCount(count => Math.min(count + LIBRARY_BATCH_SIZE, visible.length));
     }, { rootMargin: "300px" });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [visibleCount, visible.length, topicsStatus, insightsStatus]);
+  }, [canShowTopics, visibleCount, visible.length]);
   function scopedUrl(id: string) {
     try { return `/knowledge/${id}?scope=${saveLibraryScope(userId, scopeIds)}`; }
     catch { return `/knowledge/${id}`; }
@@ -1385,16 +1448,17 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
     if (window.matchMedia("(max-width: 760px)").matches) { onOpen(topic.id, scopeIds); window.history.replaceState({}, "", scopedUrl(topic.id)); }
     else window.open(scopedUrl(topic.id), "_blank", "noopener,noreferrer");
   }
-  return <section className="page-wrap management-page library-page"><div className="management-heading"><div><span className="eyebrow">知识资产</span><h1 className="page-title">我的知识库</h1><p>选择专题，接着阅读。</p></div><span className="management-count">{topics.length} 个专题</span></div>
+  return <section className="page-wrap management-page library-page"><div className="management-heading"><div><span className="eyebrow">知识资产</span><h1 className="page-title">我的知识库</h1><p>选择专题，接着阅读。</p></div><div className="management-heading-meta"><span className="management-count">{topics.length} 个专题</span>{onRefresh && <button type="button" className="library-refresh-button" onClick={onRefresh} disabled={refreshing}>{refreshing ? "刷新中…" : "刷新"}</button>}</div></div>
     <div className="library-categories"><div className="library-categories-heading"><strong>专题分类</strong>{canManage && <button type="button" onClick={() => setCategoriesOpen(value => !value)} aria-expanded={categoriesOpen}>管理分类</button>}</div><div className="library-category-tabs" role="group" aria-label="按专题分类筛选"><button type="button" className={categoryFilter === "all" ? "active" : ""} aria-pressed={categoryFilter === "all"} onClick={() => setCategoryFilter("all")}>全部 <span>{topics.length}</span></button>{availableCategories.map(category => <button type="button" key={category.id} className={categoryFilter === category.id ? "active" : ""} aria-pressed={categoryFilter === category.id} onClick={() => setCategoryFilter(category.id)}>{categoryName(category.id)} <span>{categoryCounts.get(category.id)}</span></button>)}{categoryCounts.has("uncategorized") && <button type="button" className={categoryFilter === "uncategorized" ? "active" : ""} aria-pressed={categoryFilter === "uncategorized"} onClick={() => setCategoryFilter("uncategorized")}>未分类 <span>{categoryCounts.get("uncategorized")}</span></button>}</div></div>
     {canManage && categoriesOpen && <CategoryManager categories={categories} userId={userId} onSaved={onCategoriesChanged} onClose={() => setCategoriesOpen(false)} />}
-    <div className="library-filters"><strong>专题筛选 <span>{visible.length}</span></strong><label>阅读情况<select aria-label="按阅读情况筛选专题" value={readingFilter} onChange={event => setReadingFilter(event.target.value)}><option value="all">全部状态</option><option value="unread">尚未阅读</option><option value="started">已开始阅读</option><option value="less">久未阅读</option></select></label><label>排序<select aria-label="专题排序" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">最近阅读</option><option value="recent_asc">最早阅读</option><option value="created">最近创建</option><option value="created_asc">最早创建</option><option value="title">标题正序</option><option value="title_desc">标题倒序</option></select></label><button type="button" className="library-random-button" aria-label="从当前筛选结果中随机查看专题" title="随机查看当前列表中的专题" disabled={topicsStatus !== "loaded" || insightsStatus !== "loaded" || !visible.length} onClick={openRandomVisibleTopic}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1" fill="currentColor" stroke="none"/></svg></button><div className="library-layout" role="group" aria-label="展示方式"><button className={layout === "list" ? "active" : ""} onClick={() => setLayout("list")}>列表</button><button className={layout === "grid" ? "active" : ""} onClick={() => setLayout("grid")}>卡片</button></div></div>
-    {topicsStatus !== "loaded" || insightsStatus !== "loaded" ? <div className="management-empty" role="status">{topicsStatus === "error" || insightsStatus === "error" ? "专题或学习信息暂时无法加载，请刷新页面重试。" : "正在加载专题与学习信息…"}</div> : visible.length ? <div className={`library-list ${layout === "grid" ? "is-grid" : ""}`}>{displayed.map(topic => {
+    <div className="library-filters"><strong>专题筛选 <span>{visible.length}</span></strong><label>阅读情况<select aria-label="按阅读情况筛选专题" value={readingFilter} onChange={event => setReadingFilter(event.target.value)}><option value="all">全部状态</option><option value="unread">尚未阅读</option><option value="started">已开始阅读</option><option value="less">久未阅读</option></select></label><label>排序<select aria-label="专题排序" value={sort} onChange={event => { if (isLibrarySort(event.target.value)) setSort(event.target.value); }}>{LIBRARY_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="library-random-button" aria-label="从当前筛选结果中随机查看专题" title="随机查看当前列表中的专题" disabled={!canShowTopics || !visible.length} onClick={openRandomVisibleTopic}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1" fill="currentColor" stroke="none"/></svg></button><div className="library-layout" role="group" aria-label="展示方式"><button className={layout === "list" ? "active" : ""} onClick={() => setLayout("list")}>列表</button><button className={layout === "grid" ? "active" : ""} onClick={() => setLayout("grid")}>卡片</button></div></div>
+    {!canShowTopics ? <div className="management-empty" role="status">{hasLoadError ? "专题或学习信息暂时无法加载，请刷新页面重试。" : topicsStatus === "loaded" ? "正在同步阅读记录…" : "正在加载专题…"}</div> : visible.length ? <div className={`library-list ${layout === "grid" ? "is-grid" : ""}`}>{displayed.map(topic => {
       const insight = insights[topic.id] || noInsight;
       const percentage = insight.pointCount ? Math.round(insight.viewedCount / insight.pointCount * 100) : 0;
-      return <article className="library-row" key={topic.id}><div className="library-row-content"><span className="category-tag">{categoryName(topic.category_id)}</span><h2><a href={`/knowledge/${topic.id}`} target="_blank" rel="noopener noreferrer" onClick={event => prepareLink(event, topic.id)}>{topic.title}</a></h2><div className="library-row-meta"><span>{insight.pointCount} 个知识点</span><span>{studyDate(insight.lastViewedAt)}</span></div></div><div className="library-row-progress"><strong>{insight.viewedCount}/{insight.pointCount}</strong><span>已浏览</span><div className="progress-track"><i style={{ width: `${percentage}%` }} /></div></div><div className="library-row-actions"><a className="library-row-action" href={`/knowledge/${topic.id}`} target="_blank" rel="noopener noreferrer" onClick={event => prepareLink(event, topic.id)}><span className="library-read-desktop">新标签页阅读</span><span className="library-read-mobile">开始阅读</span></a>{canManage && <button type="button" className="library-delete-topic" disabled={!!deletingTopicId} onClick={() => onDelete(topic)} aria-label={`删除专题${topic.title}`}>{deletingTopicId === topic.id ? "删除中…" : "删除"}</button>}</div></article>;
+      const createdLabel = `${new Date(topic.created_at).toLocaleDateString("zh-CN")} 创建`;
+      return <article className="library-row" key={topic.id}><div className="library-row-content"><span className="category-tag">{categoryName(topic.category_id)}</span><h2><a href={`/knowledge/${topic.id}`} target="_blank" rel="noopener noreferrer" onClick={event => prepareLink(event, topic.id)}>{topic.title}</a></h2><div className="library-row-meta">{insightsStatus === "loaded" ? <><span>{insight.pointCount} 个知识点</span><span>{studyDate(insight.lastViewedAt)}</span><span>{createdLabel}</span></> : <span>{createdLabel}</span>}</div></div><div className="library-row-progress">{insightsStatus === "loaded" ? <><strong>{insight.viewedCount}/{insight.pointCount}</strong><span>已浏览</span></> : <><strong>—</strong><span>同步中</span></>}<div className="progress-track"><i style={{ width: `${insightsStatus === "loaded" ? percentage : 0}%` }} /></div></div><div className="library-row-actions"><a className="library-row-action" href={`/knowledge/${topic.id}`} target="_blank" rel="noopener noreferrer" onClick={event => prepareLink(event, topic.id)}><span className="library-read-desktop">新标签页阅读</span><span className="library-read-mobile">开始阅读</span></a>{canManage && <button type="button" className="library-delete-topic" disabled={!!deletingTopicId} onClick={() => onDelete(topic)} aria-label={`删除专题${topic.title}`}>{deletingTopicId === topic.id ? "删除中…" : "删除"}</button>}</div></article>;
     })}</div> : <div className="management-empty">{topics.length ? "没有符合筛选条件的已发布专题。" : "知识库还没有专题。生成并发布第一份内容后，会在这里开始积累。"}</div>}
-    {topicsStatus === "loaded" && insightsStatus === "loaded" && displayed.length < visible.length && <div ref={loadMoreRef} className="library-load-more"><span>已显示 {displayed.length} / {visible.length} 个专题</span><button type="button" onClick={() => setVisibleCount(count => Math.min(count + LIBRARY_BATCH_SIZE, visible.length))}>加载更多专题</button></div>}
+    {canShowTopics && displayed.length < visible.length && <div ref={loadMoreRef} className="library-load-more"><span>已显示 {displayed.length} / {visible.length} 个专题</span><button type="button" onClick={() => setVisibleCount(count => Math.min(count + LIBRARY_BATCH_SIZE, visible.length))}>加载更多专题</button></div>}
     {matchingDrafts.length > 0 && <div className="global-draft-results"><h2>草稿中的结果</h2>{matchingDrafts.map(topic => <a key={topic.id} href={`/knowledge/${topic.id}`} target="_blank" rel="noopener noreferrer"><span className="category-tag">{categoryName(topic.category_id)}</span><strong>{topic.title}</strong><span>新标签页完善</span></a>)}</div>}
     {showBackToTop && <button type="button" className="library-back-to-top" aria-label="返回顶部" title="返回顶部" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 14 7-7 7 7" /><path d="M12 7v12" /></svg></button>}
   </section>;
@@ -1455,33 +1519,126 @@ function CreatePanel({ busy, groups, groupsStatus, selectedGroupId, onSelectGrou
   return <section className="create-wrap"><div className="eyebrow">创建知识专题</div><h1 className="hero-title">你想掌握什么？</h1><p className="hero-copy">输入一个或多个专题名称，AI 会自动选择分类并生成内容。多个名称用 ; 分隔，也可以导入 .txt 文件。完成后可在草稿箱检查。</p><ModelGroupPicker groups={groups} selectedId={selectedGroupId} status={groupsStatus} onSelect={onSelectGroup} onSave={onSaveGroup} /><form onSubmit={submit}><label htmlFor="topic-title">专题名称</label><textarea id="topic-title" rows={5} placeholder="例如：Redis 持久化机制;MySQL 索引原理" value={input} disabled={busy} onChange={event => { setInput(event.target.value); setFileError(""); setSubmission(null); }} aria-describedby="topic-input-help" /><p id="topic-input-help" className="create-input-help">用英文 ; 或中文 ； 分隔，每个名称最多 120 字，单次最多 100 个任务。</p><label className="create-file-label" htmlFor="topic-file">导入文本文件（.txt）</label><input id="topic-file" type="file" accept=".txt,text/plain" disabled={busy || readingFile} onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ""; }} />{fileError && <p className="create-input-error" role="alert">{fileError}</p>}{invalidTitle && <p className="create-input-error" role="alert">专题名称不能超过 120 字：{invalidTitle}</p>}{titles.length > 100 && <p className="create-input-error" role="alert">单次最多提交 100 个专题。</p>}<div className="generation-list"><span>生成内容 · {titles.length} 个专题</span><p>自动分类 · 回答重点 · 原理讲解 · 面试追问</p></div><button className="primary-btn create-submit" disabled={!canSubmit}>{busy ? "正在提交任务…" : titles.length > 1 ? `AI 生成 ${titles.length} 个专题` : "AI 生成专题"}</button>{submission && <div className="create-submit-success" role="status">{submission.createdCount > 0 && <><strong>已提交 {submission.createdCount} 个生成任务</strong><button type="button" onClick={onViewTasks}>查看生成任务 →</button></>}{submission.skippedTitles.length > 0 && <p>已跳过同名专题：{submission.skippedTitles.join("、")}</p>}</div>}<button type="button" className="text-btn" disabled={busy || readingFile || titles.length !== 1 || !!invalidTitle} onClick={() => onManual(titles[0])}>先创建空白专题</button></form><p className="fine-print">AI 生成的内容可能有误，阅读时请核对技术细节。</p></section>;
 }
 
-function PointBlock({ point, visuals, activity, mastery, canEdit, onSave, onVerify, onControl, onGenerateAnswer }: { point: KnowledgePoint; visuals: Visual[]; activity?: PointActivity; mastery: number; canEdit: boolean; onSave: (point: KnowledgePoint, content: string) => Promise<boolean>; onVerify: (point: KnowledgePoint) => void; onControl: (id: string, action: "favorite" | "unfavorite" | "exclude" | "restore") => Promise<boolean>; onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null> }) {
+const ReaderToc = memo(function ReaderToc({ sections, pointsBySection, mastery, tocOpen, active, initialTargetId, onActiveChange, onCloseToc }: {
+  sections: KnowledgePoint[];
+  pointsBySection: Map<string, KnowledgePoint[]>;
+  mastery: Record<string, number>;
+  tocOpen: boolean;
+  active: boolean;
+  initialTargetId: string | null;
+  onActiveChange: (id: string | null) => void;
+  onCloseToc: () => void;
+}) {
+  const [activePointId, setActivePointId] = useState<string | null>(initialTargetId);
+  const [closedSections, setClosedSections] = useState<string[]>([]);
+  const outlineRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    onActiveChange(activePointId);
+  }, [activePointId, onActiveChange]);
+
+  useEffect(() => {
+    if (!active || !sections.length) return;
+    const elements = Array.from(document.querySelectorAll<HTMLElement>(".article .point-block, .article section[id]"));
+    if (!elements.length) return;
+    const orderByElement = new Map(elements.map((element, index) => [element, index]));
+    const intersecting = new Set<HTMLElement>();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement;
+        if (entry.isIntersecting) intersecting.add(element);
+        else intersecting.delete(element);
+      }
+      let topElement: HTMLElement | null = null;
+      let topOrder = Infinity;
+      for (const element of intersecting) {
+        const order = orderByElement.get(element) ?? Infinity;
+        if (order < topOrder) {
+          topOrder = order;
+          topElement = element;
+        }
+      }
+      if (topElement) {
+        const nextId = topElement.id;
+        setActivePointId(previous => previous === nextId ? previous : nextId);
+      }
+    }, { rootMargin: "-8% 0px -65% 0px", threshold: 0 });
+    for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
+  }, [active, sections, pointsBySection]);
+
+  useEffect(() => {
+    if (!active || !activePointId) return;
+    const outline = outlineRef.current;
+    if (!outline || outline.clientHeight <= 0 || outline.scrollHeight <= outline.clientHeight) return;
+    const activeLink = outline.querySelector<HTMLElement>(".toc-point.active") || outline.querySelector<HTMLElement>(".toc-section-head a.active");
+    if (!activeLink) return;
+    const outlineRect = outline.getBoundingClientRect();
+    const linkRect = activeLink.getBoundingClientRect();
+    if (linkRect.top >= outlineRect.top + 48 && linkRect.bottom <= outlineRect.bottom - 48) return;
+    const nextTop = outline.scrollTop + linkRect.top - outlineRect.top - outline.clientHeight * 0.35;
+    outline.scrollTo({ top: Math.max(0, nextTop), behavior: "instant" });
+  }, [active, activePointId, closedSections]);
+
+  function jumpToTocTarget(event: React.MouseEvent<HTMLAnchorElement>, targetId: string) {
+    event.preventDefault();
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    const offset = window.matchMedia("(max-width: 760px)").matches ? 76 : 24;
+    const align = () => window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - offset, behavior: "instant" });
+    align();
+    requestAnimationFrame(align);
+    window.history.replaceState(window.history.state, "", `#${targetId}`);
+    setActivePointId(targetId);
+    onCloseToc();
+  }
+
+  return <aside ref={outlineRef} className={`reader-right ${tocOpen ? "toc-open" : ""}`} aria-label="当前专题目录">
+    <h3>当前专题目录</h3>
+    {sections.map(section => {
+      const sectionPoints = pointsBySection.get(section.id) || EMPTY_POINTS;
+      const closed = closedSections.includes(section.id);
+      const sectionActive = activePointId === `section-${section.id}` || sectionPoints.some(point => activePointId === `point-${point.id}`);
+      return <div className="toc-section" key={section.id}>
+        <div className="toc-section-head">
+          <a className={sectionActive ? "active" : ""} href={`#section-${section.id}`} onClick={event => jumpToTocTarget(event, `section-${section.id}`)}>{section.title}</a>
+          <button onClick={() => setClosedSections(previous => previous.includes(section.id) ? previous.filter(id => id !== section.id) : [...previous, section.id])} aria-label={`${closed ? "展开" : "折叠"}${section.title}`} aria-expanded={!closed}>{closed ? "+" : "−"}</button>
+        </div>
+        {!closed && sectionPoints.map(point => <a className={`toc-point ${activePointId === `point-${point.id}` ? "active" : ""} ${mastery[point.id] >= 3 ? "mastered" : mastery[point.id] > 0 ? "weak" : ""}`} key={point.id} href={`#point-${point.id}`} onClick={event => jumpToTocTarget(event, `point-${point.id}`)}><span>{point.title}</span>{mastery[point.id] > 0 && <i aria-label={mastery[point.id] >= 3 ? "已掌握" : "薄弱知识点"} />}</a>)}
+      </div>;
+    })}
+    <div className="reader-note"></div>
+  </aside>;
+});
+
+const PointBlock = memo(function PointBlock({ point, visuals, isFavorite, excludedUntil, mastery, canEdit, onSave, onVerify, onControl, onGenerateAnswer }: { point: KnowledgePoint; visuals: Visual[]; isFavorite: boolean; excludedUntil: string | null; mastery: number; canEdit: boolean; onSave: (point: KnowledgePoint, content: string) => Promise<boolean>; onVerify: (point: KnowledgePoint) => void; onControl: (id: string, action: "favorite" | "unfavorite" | "exclude" | "restore") => Promise<boolean>; onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null> }) {
   const [editing, setEditing] = useState(false);
+  const [followupOpen, setFollowupOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [mountedAt] = useState(() => Date.now());
-  const excluded = !!activity?.excluded_until && Date.parse(activity.excluded_until) > mountedAt;
+  const excluded = !!excludedUntil && Date.parse(excludedUntil) > mountedAt;
   const [saving, setSaving] = useState(false);
   const [content, setContent] = useState(point.content_md || "");
-  return <div className="point-block" id={`point-${point.id}`}>
+  return <div className={`point-block${followupOpen || moreOpen ? " point-block-open" : ""}`} id={`point-${point.id}`}>
     <div className="point-title"><h3>{point.title}</h3></div>
     {editing ? <div className="edit-area"><textarea aria-label={`编辑${point.title}`} value={content} onChange={event => setContent(event.target.value)} rows={12} /><div><button className="primary-btn" disabled={saving} onClick={async () => { setSaving(true); const saved = await onSave(point, content); setSaving(false); if (saved) setEditing(false); }}>{saving ? "保存中…" : "保存修改"}</button><button className="text-btn" disabled={saving} onClick={() => { setContent(point.content_md || ""); setEditing(false); }}>取消</button></div></div> : <>
-      
       <div className="content-section"><PointContent content={point.content_md || (canEdit ? "暂无内容，点击编辑补充知识讲解。" : "暂无内容。")} hideMermaid={visuals.some(visual => visual.replaces_mermaid)} /></div>
       <PointVisuals visuals={visuals} />
       {point.example_md && <div className="content-section example-section"><MarkdownContent content={point.example_md} /></div>}
       {point.common_mistakes?.length > 0 && <div className="mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
       {point.key_takeaways?.length > 0 && <div className="takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-      {point.interview_questions?.length > 0 && <details className="followups"><summary>面试追问（{point.interview_questions.length}）</summary><InterviewFollowups point={point} canGenerate={canEdit} onGenerate={onGenerateAnswer} /></details>}
-      <div className="point-actions"><div className="point-action-group"><span className="point-action-label">知识管理</span><button onClick={() => void onControl(point.id, activity?.is_favorite ? "unfavorite" : "favorite")} aria-pressed={activity?.is_favorite || false}>{activity?.is_favorite ? "★ 已收藏" : "☆ 收藏"}</button>{canEdit && <button className="edit-link" onClick={() => { setContent(point.content_md || ""); setEditing(true); }}>编辑</button>}<details className="point-more"><summary>更多</summary><button onClick={() => void onControl(point.id, excluded ? "restore" : "exclude")}>{excluded ? "恢复推荐" : "暂不推荐 7 天"}</button></details></div>{canEdit && <div className="point-action-group point-check-group"><span className="point-action-label">内容校验</span><span className={`point-check-status ${point.verification_status === "verified" ? "verified" : ""}`}>{point.verification_status === "verified" ? "已校验" : "待校验"}</span>{point.verification_status !== "verified" && <button className="verify-link" onClick={() => onVerify(point)}>标记已校验</button>}</div>}{mastery >= 3 && <span className="mastery-inline mastered">已掌握</span>}</div>
+      {point.interview_questions?.length > 0 && <details className="followups" onToggle={event => setFollowupOpen(event.currentTarget.open)}><summary>面试追问（{point.interview_questions.length}）</summary>{followupOpen && <InterviewFollowups point={point} canGenerate={canEdit} onGenerate={onGenerateAnswer} />}</details>}
+      <div className="point-actions"><div className="point-action-group"><span className="point-action-label">知识管理</span><button onClick={() => void onControl(point.id, isFavorite ? "unfavorite" : "favorite")} aria-pressed={isFavorite}>{isFavorite ? "★ 已收藏" : "☆ 收藏"}</button>{canEdit && <button className="edit-link" onClick={() => { setContent(point.content_md || ""); setEditing(true); }}>编辑</button>}<details className="point-more" onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>更多</summary><button onClick={() => void onControl(point.id, excluded ? "restore" : "exclude")}>{excluded ? "恢复推荐" : "暂不推荐 7 天"}</button></details></div>{canEdit && <div className="point-action-group point-check-group"><span className="point-action-label">内容校验</span><span className={`point-check-status ${point.verification_status === "verified" ? "verified" : ""}`}>{point.verification_status === "verified" ? "已校验" : "待校验"}</span>{point.verification_status !== "verified" && <button className="verify-link" onClick={() => onVerify(point)}>标记已校验</button>}</div>}{mastery >= 3 && <span className="mastery-inline mastered">已掌握</span>}</div>
     </>}
   </div>;
-}
+});
 
-function ChapterNote({ section, note, onSave }: { section: KnowledgePoint; note: string; onSave: (sectionId: string, content: string) => Promise<boolean> }) {
+const ChapterNote = memo(function ChapterNote({ section, note, onSave }: { section: KnowledgePoint; note: string; onSave: (sectionId: string, content: string) => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   return <div className="personal-note chapter-note"><div className="personal-note-heading"><strong>本章笔记</strong><button onClick={() => { setDraft(note); setEditing(value => !value); }}>{editing ? "收起" : note ? "编辑笔记" : "添加笔记"}</button></div>{editing ? <div className="note-editor"><textarea aria-label={`${section.title}的笔记`} value={draft} onChange={event => setDraft(event.target.value)} rows={6} placeholder="记录这一章的理解、疑问或补充…" /><button className="primary-btn" disabled={saving} onClick={async () => { setSaving(true); const saved = await onSave(section.id, draft); setSaving(false); if (saved) setEditing(false); }}>{saving ? "保存中…" : "保存笔记"}</button></div> : note ? <MarkdownContent content={note} className="note-content" prose /> : <p>把这一章的重点和疑问记在这里。</p>}</div>;
-}
+});
 
 function AuthScreen() {
   const [register, setRegister] = useState(false);

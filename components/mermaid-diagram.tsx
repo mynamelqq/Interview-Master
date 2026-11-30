@@ -1,20 +1,104 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-let configured = false;
+const STYLE_VERSION = "classic-v1";
+const SESSION_CACHE_PREFIX = `im:mermaid:${STYLE_VERSION}:`;
+let configuredVersion = "";
 let diagramNumber = 0;
+const MAX_SVG_CACHE = 160;
+const svgCache = new Map<string, string>();
+let renderQueue: Promise<void> = Promise.resolve();
+let lastScrollTime = 0;
+let scrollTrackerBound = false;
+let mermaidPreload: Promise<unknown> | null = null;
 
-export function MermaidDiagram({ source }: { source: string }) {
+function hashSource(source: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i++) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${source.length}:${(hash >>> 0).toString(36)}`;
+}
+
+function readCachedSvg(source: string): string {
+  const mem = svgCache.get(source);
+  if (mem) return mem;
+  if (typeof window === "undefined") return "";
+  try {
+    const stored = window.sessionStorage.getItem(SESSION_CACHE_PREFIX + hashSource(source));
+    if (stored) {
+      svgCache.set(source, stored);
+      return stored;
+    }
+  } catch { /* Ignore storage access errors. */ }
+  return "";
+}
+
+function ensureScrollTracker() {
+  if (scrollTrackerBound || typeof window === "undefined") return;
+  scrollTrackerBound = true;
+  window.addEventListener("scroll", () => { lastScrollTime = performance.now(); }, { passive: true });
+  window.addEventListener("wheel", () => { lastScrollTime = performance.now(); }, { passive: true });
+  const preload = () => { mermaidPreload ||= import("mermaid").catch(() => null); };
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload, { timeout: 2500 });
+  else globalThis.setTimeout(preload, 800);
+}
+
+function waitForScrollAndIdle(isActive: () => boolean): Promise<void> {
+  return new Promise(resolve => {
+    const check = () => {
+      if (!isActive()) { resolve(); return; }
+      const elapsed = performance.now() - lastScrollTime;
+      if (elapsed < 180) {
+        globalThis.setTimeout(check, Math.ceil(180 - elapsed));
+        return;
+      }
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(() => resolve(), { timeout: 250 });
+      } else {
+        globalThis.setTimeout(resolve, 16);
+      }
+    };
+    check();
+  });
+}
+
+function rememberSvg(source: string, renderedSvg: string) {
+  if (svgCache.has(source)) svgCache.delete(source);
+  svgCache.set(source, renderedSvg);
+  if (svgCache.size > MAX_SVG_CACHE) {
+    const oldest = svgCache.keys().next().value;
+    if (oldest !== undefined) svgCache.delete(oldest);
+  }
+  if (typeof window !== "undefined" && renderedSvg.length < 120_000) {
+    try {
+      window.sessionStorage.setItem(SESSION_CACHE_PREFIX + hashSource(source), renderedSvg);
+    } catch { /* Session storage full; memory cache still holds it. */ }
+  }
+}
+
+function enqueueMermaidRender(task: () => Promise<void>) {
+  const next = renderQueue.then(task, task);
+  renderQueue = next.catch(() => {});
+}
+
+export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source: string }) {
   const figureRef = useRef<HTMLElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [svg, setSvg] = useState("");
+  const [svg, setSvg] = useState(() => readCachedSvg(source));
+  const [visible, setVisible] = useState(() => !!readCachedSvg(source));
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [actualSize, setActualSize] = useState(false);
+  const [sourceOpen, setSourceOpen] = useState(false);
   const expandRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    ensureScrollTracker();
+  }, []);
 
   useEffect(() => {
     if (!expanded) return;
@@ -39,77 +123,112 @@ export function MermaidDiagram({ source }: { source: string }) {
   }, [expanded]);
 
   useEffect(() => {
+    if (svg) return;
+    const cached = readCachedSvg(source);
+    if (cached) {
+      queueMicrotask(() => setSvg(cached));
+      return;
+    }
     const element = figureRef.current;
     if (!element) return;
     if (typeof IntersectionObserver === "undefined") { queueMicrotask(() => setVisible(true)); return; }
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       setVisible(true);
       observer.disconnect();
-    }, { rootMargin: "400px" });
+      if (idleTimer !== null) clearTimeout(idleTimer);
+    }, { rootMargin: "1800px" });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+    // Also queue offscreen diagrams in the background after initial paint so they are already sized before scrolling reaches them.
+    idleTimer = setTimeout(() => {
+      setVisible(true);
+      observer.disconnect();
+    }, 600);
+    return () => {
+      observer.disconnect();
+      if (idleTimer !== null) clearTimeout(idleTimer);
+    };
+  }, [source, svg]);
 
   useEffect(() => {
+    if (!visible || svg || !source || source.length > 12000) return;
+    const cached = readCachedSvg(source);
+    if (cached) {
+      queueMicrotask(() => setSvg(cached));
+      return;
+    }
     let active = true;
-    if (!visible || !source || source.length > 12000) return;
-    void (async () => {
+    enqueueMermaidRender(async () => {
+      await waitForScrollAndIdle(() => active);
+      if (!active) return;
+      const hit = readCachedSvg(source);
+      if (hit) {
+        setSvg(hit);
+        return;
+      }
       try {
         const { default: mermaid } = await import("mermaid");
-        if (!configured) {
+        if (!active) return;
+        if (configuredVersion !== STYLE_VERSION) {
           mermaid.initialize({
             startOnLoad: false,
+            suppressErrorRendering: true,
             securityLevel: "strict",
             theme: "base",
-            look: "handDrawn",
+            look: "classic",
             flowchart: {
               useMaxWidth: false,
-              nodeSpacing: 28,
-              rankSpacing: 32,
-              padding: 14,
+              nodeSpacing: 26,
+              rankSpacing: 34,
+              padding: 12,
               wrappingWidth: 260,
-              curve: "monotoneX",
+              curve: "basis",
             },
             themeVariables: {
-              background: "#fffdf7",
-              primaryColor: "#f4f8ff",
-              primaryBorderColor: "#6183b8",
-              primaryTextColor: "#243249",
-              lineColor: "#55749e",
-              secondaryColor: "#fff5e7",
-              tertiaryColor: "#edf6f1",
-              clusterBkg: "#f8f9f4",
-              clusterBorder: "#adc2da",
-              actorBkg: "#f4f8ff",
-              actorBorder: "#6183b8",
-              actorTextColor: "#243249",
-              signalColor: "#55749e",
-              signalTextColor: "#243249",
-              edgeLabelBackground: "#fffdf7",
-              fontSize: "17px",
-              fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif',
+              background: "#ffffff",
+              primaryColor: "#f3f7ff",
+              primaryBorderColor: "#7a9cc6",
+              primaryTextColor: "#1e293b",
+              lineColor: "#6482a6",
+              secondaryColor: "#f8fafc",
+              secondaryBorderColor: "#94a3b8",
+              tertiaryColor: "#eef6f2",
+              tertiaryBorderColor: "#7fb09b",
+              clusterBkg: "#f8fafc",
+              clusterBorder: "#cbd5e1",
+              actorBkg: "#f3f7ff",
+              actorBorder: "#7a9cc6",
+              actorTextColor: "#1e293b",
+              signalColor: "#6482a6",
+              signalTextColor: "#1e293b",
+              edgeLabelBackground: "#ffffff",
+              fontSize: "15px",
+              fontFamily: 'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif',
             },
             themeCSS: `
+              .node rect, .node circle, .node ellipse, .node polygon, .node path { stroke-width: 1.25px; }
+              .cluster rect { rx: 8px; ry: 8px; stroke-width: 1px; }
+              .edgePath .path { stroke-width: 1.4px; }
               .nodeLabel { font-weight: 500; }
-              .nodeLabel p { line-height: 1.65; }
-              .edgeLabel { font-size: 14px; font-weight: 400; }
-              .edgeLabel p { line-height: 1.5; }
+              .nodeLabel p { line-height: 1.55; }
+              .edgeLabel { font-size: 13px; font-weight: 400; }
+              .edgeLabel p { line-height: 1.45; }
               .cluster-label { font-weight: 600; }
             `,
           });
-          configured = true;
+          configuredVersion = STYLE_VERSION;
         }
-        const valid = await mermaid.parse(source, { suppressErrors: true });
-        if (!valid) throw new Error("Invalid Mermaid diagram");
-        const result = await mermaid.render(`knowledge-mermaid-${++diagramNumber}`, source);
+        const renderId = `knowledge-mermaid-${++diagramNumber}`;
+        const result = await mermaid.render(renderId, source);
+        rememberSvg(source, result.svg);
         if (active) setSvg(result.svg);
       } catch {
         if (active) setFailed(true);
       }
-    })();
+    });
     return () => { active = false; };
-  }, [source, visible]);
+  }, [source, svg, visible]);
 
   if (!source || failed || source.length > 12000) return <div className="mermaid-fallback"><p>图表暂时无法显示，以下是原始内容：</p><pre><code>{source}</code></pre></div>;
   return <figure ref={figureRef} className="mermaid-diagram" aria-label="知识图表">
@@ -118,10 +237,10 @@ export function MermaidDiagram({ source }: { source: string }) {
       {svg && <button ref={expandRef} type="button" className="mermaid-expand" onClick={() => { setActualSize(false); setExpanded(true); }}>放大查看<span aria-hidden="true">↗</span></button>}
     </figcaption>
     {svg ? <div className="mermaid-viewport">{!expanded && <div className="mermaid-svg" dangerouslySetInnerHTML={{ __html: svg }} />}</div> : <div className="mermaid-loading" role="status">正在绘制图表…</div>}
-    {svg && <details><summary>查看图表源码</summary><pre><code>{source}</code></pre></details>}
+    {svg && <details onToggle={event => setSourceOpen(event.currentTarget.open)}><summary>查看图表源码</summary>{sourceOpen && <pre><code>{source}</code></pre>}</details>}
     {expanded && createPortal(<div className="mermaid-modal" role="dialog" aria-modal="true" aria-label="放大查看知识图表">
       <div className="mermaid-modal-toolbar"><strong>图解</strong><span>拖动滚动区域查看完整图表</span><button type="button" onClick={() => setActualSize(value => !value)}>{actualSize ? "适应窗口" : "原始大小"}</button><button ref={closeRef} type="button" onClick={() => setExpanded(false)} aria-label="关闭图解">关闭 ×</button></div>
       <div className={`mermaid-modal-viewport${actualSize ? " is-actual-size" : ""}`}><div className="mermaid-modal-svg" dangerouslySetInnerHTML={{ __html: svg }} /></div>
     </div>, document.body)}
   </figure>;
-}
+});

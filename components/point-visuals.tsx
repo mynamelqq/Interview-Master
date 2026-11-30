@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MermaidDiagram } from "@/components/mermaid-diagram";
 import { getBrowserClient } from "@/lib/supabase";
 import type { Visual } from "@/lib/visual-enhancement";
 
-export function PointVisuals({ visuals }: { visuals: Visual[] }) {
+export const PointVisuals = memo(function PointVisuals({ visuals }: { visuals: Visual[] }) {
   const db = getBrowserClient();
   const approved = visuals.filter(visual => visual.status === "approved");
   if (!approved.length) return null;
@@ -20,7 +20,7 @@ export function PointVisuals({ visuals }: { visuals: Visual[] }) {
       {visual.visual_type === "table" && <MarkdownContent content={visual.source_content} />}
     </figure>;
   })}</div>;
-}
+});
 
 function ImageVisual({ src, alt, title }: { src: string; alt: string; title: string }) {
   const [loaded, setLoaded] = useState(false);

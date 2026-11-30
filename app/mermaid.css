@@ -4,6 +4,7 @@
   min-width: 0;
   box-sizing: border-box;
   overflow: hidden;
+  contain: content;
   margin: 20px 0;
   padding: 10px 12px 6px;
   border: 1px solid #e8e8eb;
@@ -47,8 +48,8 @@
 .mermaid-expand:focus-visible { outline: 2px solid #8eb4e7; outline-offset: 3px; border-radius: 2px; }
 .mermaid-expand span { font-size: 14px; line-height: 1; }
 
-.mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; max-height: min(680px, 72vh); overflow: auto; padding: 4px 0; scrollbar-color: #b7c6d9 transparent; }
-.mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; }
+.mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 4px 0; scrollbar-color: #b7c6d9 transparent; user-select: none; -webkit-user-select: none; }
+.mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; pointer-events: none; }
 .mermaid-svg svg { display: block; flex: none; width: auto; max-width: none !important; height: auto; }
 
 .mermaid-modal { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #f5f7fa; color: #243249; }
@@ -59,20 +60,21 @@
 .mermaid-modal-toolbar button:hover { border-color: #95b7e9; color: #286bd4; }
 .mermaid-modal-toolbar button:focus-visible { outline: 2px solid #3978e8; outline-offset: 2px; }
 .mermaid-modal-viewport { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 24px; }
-.mermaid-modal-svg { flex: none; display: flex; align-items: center; justify-content: center; min-width: 0; max-width: 100%; max-height: 100%; }
+.mermaid-modal-svg { flex: none; display: flex; align-items: center; justify-content: center; min-width: 0; max-width: 100%; max-height: 100%; pointer-events: none; }
 .mermaid-modal-svg svg { display: block; width: auto; height: auto; max-width: calc(100vw - 48px) !important; max-height: calc(100dvh - 112px); }
 .mermaid-modal-viewport.is-actual-size { display: block; }
 .mermaid-modal-viewport.is-actual-size .mermaid-modal-svg { width: max-content; max-width: none; max-height: none; margin: auto; }
 .mermaid-modal-viewport.is-actual-size svg { max-width: none !important; max-height: none; }
 
-.mermaid-svg .nodeLabel p { margin: 0; line-height: 1.65; font-weight: 500; }
-.mermaid-svg svg .node rect { rx: 6px; ry: 6px; filter: none !important; }
+.mermaid-svg .nodeLabel p { margin: 0; line-height: 1.55; font-weight: 500; }
+.mermaid-svg svg .node rect { rx: 8px; ry: 8px; filter: none !important; }
 .mermaid-svg svg .node polygon,
 .mermaid-svg svg .node circle,
 .mermaid-svg svg .node ellipse { filter: none !important; }
 
 .mermaid-loading,
 .mermaid-fallback > p { color: #64748b; font-size: 14px; }
+.mermaid-loading { display: flex; align-items: center; justify-content: center; min-height: 200px; }
 
 .mermaid-diagram details { padding-top: 7px; border-top: 1px solid #e9eef5; color: #85858d; font-size: 12px; line-height: 1.5; }
 .mermaid-diagram summary { cursor: pointer; width: fit-content; padding: 3px 0; }

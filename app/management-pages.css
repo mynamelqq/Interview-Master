@@ -50,7 +50,12 @@
 .management-heading .eyebrow { display: block; margin: 0 0 12px; color: #64748b; }
 .management-heading .page-title { margin: 0; }
 .management-heading p { margin: 10px 0 0; color: #64748b; font-size: 14px; line-height: 1.6; }
+.management-heading-meta { display: flex; align-items: center; gap: 12px; padding-bottom: 3px; white-space: nowrap; }
 .management-count { padding-bottom: 3px; color: #64748b; font-size: 13px; white-space: nowrap; }
+.management-heading-meta .management-count { padding-bottom: 0; }
+.library-refresh-button { padding: 5px 10px; border: 1px solid #dfe6ee; border-radius: 6px; background: #fff; color: #536176; font-size: 12px; cursor: pointer; }
+.library-refresh-button:hover:not(:disabled) { border-color: #a9c2eb; background: #f4f8ff; color: #286bd4; }
+.library-refresh-button:disabled { opacity: .6; cursor: default; }
 .management-heading .primary-btn { min-height: 40px; padding: 9px 15px; white-space: nowrap; }
 .notes-search { display: grid; gap: 7px; max-width: 420px; margin: 30px 0 18px; color: #64748b; font-size: 12px; }
 .notes-search input { min-height: 42px; padding: 9px 12px; border: 1px solid #dfe6ee; border-radius: 7px; background: #fff; color: #334155; font-size: 13px; }

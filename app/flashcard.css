@@ -1,14 +1,14 @@
-.reader:has(.flashcard) .reader-heading {
+.reader.reader-mode-cards .reader-heading {
   max-width: 740px;
   padding-top: 0;
 }
 
-.reader:has(.flashcard) .reader-heading h1,
-.reader:has(.flashcard) .reader-heading > p {
+.reader.reader-mode-cards .reader-heading h1,
+.reader.reader-mode-cards .reader-heading > p {
   display: none;
 }
 
-.reader:has(.flashcard) .reader-body {
+.reader.reader-mode-cards .reader-body {
   background: #f7f8fa;
 }
 
@@ -226,15 +226,15 @@
 }
 
 /* Card review has its own navigation and a stable reading canvas. */
-.reader:has(.card-review-page) .reader-toolbar,
-.reader:has(.card-review-page) .reader-heading { display: none; }
-.shell:has(.card-review-page) .app-sidebar,
-.shell:has(.card-review-page) .mobile-bar,
-.shell:has(.card-review-page) .mobile-nav { display: none; }
-.reader:has(.card-review-page) { display: block; }
-.reader:has(.card-review-page) .reader-left,
-.reader:has(.card-review-page) .reader-right { display: none; }
-.reader:has(.card-review-page) .reader-body { padding: 0; }
+.shell-card-review .reader .reader-toolbar,
+.shell-card-review .reader .reader-heading { display: none; }
+.shell-card-review .app-sidebar,
+.shell-card-review .mobile-bar,
+.shell-card-review .mobile-nav { display: none; }
+.shell-card-review .reader { display: block; }
+.shell-card-review .reader .reader-left,
+.shell-card-review .reader .reader-right { display: none; }
+.shell-card-review .reader .reader-body { padding: 0; }
 .card-review-page { min-height: 100dvh; background: #f7f8fa; color: #202938; }
 .card-mode-header { position: sticky; top: 0; z-index: 24; display: flex; align-items: center; gap: 24px; min-height: 62px; padding: 0 clamp(20px,4vw,64px); border-bottom: 1px solid #e2e8f0; background: #fff; }
 .card-mode-header > span { flex: 1; min-width: 0; overflow: hidden; color: #64748b; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
