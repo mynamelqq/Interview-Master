@@ -141,6 +141,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const jobsSnapshotRef = useRef<string | null>(null);
   const jobsDisplaySnapshotRef = useRef("");
   const initialInsightsUserRef = useRef<string | null>(null);
+  const insightProgressRequested = useRef(false);
+  const insightsRequestId = useRef(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [points, setPoints] = useState<KnowledgePoint[]>([]);
   const [visuals, setVisuals] = useState<Visual[]>([]);
@@ -177,8 +179,10 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const activityRef = useRef(pointActivity);
   useEffect(() => { activityRef.current = pointActivity; }, [pointActivity]);
 
-  const loadInsights = useCallback(async () => {
+  const loadInsights = useCallback(async (includeProgress = insightProgressRequested.current) => {
     if (!db) return;
+    const requestId = ++insightsRequestId.current;
+    const userId = authUserIdRef.current;
     const pageSize = 500;
     async function fetchPointRows() {
       const rows: { id: string; topic_id: string; parent_id: string | null; title: string; verification_status: string }[] = [];
@@ -210,9 +214,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     let pointRows: Awaited<ReturnType<typeof fetchPointRows>>;
     let progressRows: Awaited<ReturnType<typeof fetchProgressRows>>;
     let activityRows: PointActivity[];
-    try { [pointRows, progressRows, activityRows] = await Promise.all([fetchPointRows(), fetchProgressRows(), fetchActivityRows()]); }
-    catch { if (navigator.onLine) setInsightsStatus("error"); return; }
-    if (!navigator.onLine) return;
+    try { [pointRows, progressRows, activityRows] = await Promise.all([fetchPointRows(), includeProgress ? fetchProgressRows() : Promise.resolve([]), fetchActivityRows()]); }
+    catch { if (navigator.onLine && requestId === insightsRequestId.current && authUserIdRef.current === userId) setInsightsStatus("error"); return; }
+    if (!navigator.onLine || requestId !== insightsRequestId.current || authUserIdRef.current !== userId) return;
     pointRows = pointRows.filter(point => point.parent_id);
     const progress = new Map(progressRows.map(row => [row.knowledge_point_id, row]));
     const activities = Object.fromEntries(activityRows.map(row => [row.knowledge_point_id, row]));
@@ -340,6 +344,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         jobsSnapshotRef.current = null;
         jobsDisplaySnapshotRef.current = "";
         initialInsightsUserRef.current = null;
+        insightProgressRequested.current = false;
+        insightsRequestId.current += 1;
         setPoints([]);
         setReviewsReady(false);
         setPointsLoad({ topicId: selectedIdRef.current, status: selectedIdRef.current ? "loading" : "idle" });
@@ -442,7 +448,20 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   useEffect(() => { if (user && !offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
   useEffect(() => { if (user && offline) { void Promise.resolve().then(load); } }, [user, offline, load]);
   useEffect(() => {
-    if (!currentUserId || offline || initialTopicId || view === "reader" || topicsLoad !== "loaded" || initialInsightsUserRef.current === currentUserId) return;
+    if (!currentUserId || offline || view === "reader" || topicsLoad !== "loaded") return;
+    const needsProgress = view === "library" || view === "drafts" || view === "profile";
+    if (needsProgress && !insightProgressRequested.current) {
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        insightProgressRequested.current = true;
+        initialInsightsUserRef.current = currentUserId;
+        setInsightsStatus("loading");
+        void loadInsights(true);
+      });
+      return () => { cancelled = true; };
+    }
+    if (initialInsightsUserRef.current === currentUserId) return;
     let cancelled = false;
     const start = () => {
       if (cancelled || initialInsightsUserRef.current === currentUserId) return;
@@ -455,7 +474,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     }
     const id = setTimeout(start, 0);
     return () => { cancelled = true; clearTimeout(id); };
-  }, [currentUserId, offline, initialTopicId, view, topicsLoad, loadInsights]);
+  }, [currentUserId, offline, view, topicsLoad, loadInsights]);
   useEffect(() => {
     if (!db || !currentUserId) return;
     if (offline) { queueMicrotask(() => { setRecommendationPreferencesReady(true); setRecommendationPreferences(defaultRecommendationPreferences); }); return; }
@@ -620,8 +639,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const effectiveReaderReturnView = readerReturnView === "library" && selected?.status === "draft" ? "drafts" : readerReturnView;
   const publishedTopics = topics.filter(topic => topic.status === "published");
   const draftTopics = isAdmin ? reviewableDrafts(topics, jobs, jobsLoaded) : [];
-  const sections = points.filter(point => !point.parent_id);
-  const cards = points.filter(point => point.parent_id);
+  const sections = useMemo(() => points.filter(point => !point.parent_id), [points]);
+  const cards = useMemo(() => points.filter(point => point.parent_id), [points]);
   function jumpToTocTarget(event: React.MouseEvent<HTMLAnchorElement>, targetId: string) {
     event.preventDefault();
     const target = document.getElementById(targetId);
