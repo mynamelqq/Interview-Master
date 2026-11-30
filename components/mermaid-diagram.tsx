@@ -40,9 +40,11 @@ function readCachedSvg(source: string): string {
 function ensureScrollTracker() {
   if (scrollTrackerBound || typeof window === "undefined") return;
   scrollTrackerBound = true;
-  window.addEventListener("scroll", () => { lastScrollTime = performance.now(); }, { passive: true });
-  window.addEventListener("wheel", () => { lastScrollTime = performance.now(); }, { passive: true });
-  const preload = () => { mermaidPreload ||= import("mermaid").catch(() => null); };
+  window.addEventListener("scroll", () => { lastScrollTime = performance.now(); }, { passive: true, capture: true });
+  window.addEventListener("wheel", () => { lastScrollTime = performance.now(); }, { passive: true, capture: true });
+  const preload = () => {
+    void waitForScrollAndIdle(() => true).then(() => { mermaidPreload ||= import("mermaid").catch(() => null); });
+  };
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload, { timeout: 2500 });
   else globalThis.setTimeout(preload, 800);
 }
@@ -52,14 +54,20 @@ function waitForScrollAndIdle(isActive: () => boolean): Promise<void> {
     const check = () => {
       if (!isActive()) { resolve(); return; }
       const elapsed = performance.now() - lastScrollTime;
-      if (elapsed < 180) {
-        globalThis.setTimeout(check, Math.ceil(180 - elapsed));
+      if (elapsed < 300) {
+        globalThis.setTimeout(check, Math.ceil(300 - elapsed));
         return;
       }
       if (typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(() => resolve(), { timeout: 250 });
+        window.requestIdleCallback(() => {
+          if (isActive() && performance.now() - lastScrollTime < 300) check();
+          else resolve();
+        }, { timeout: 500 });
       } else {
-        globalThis.setTimeout(resolve, 16);
+        globalThis.setTimeout(() => {
+          if (isActive() && performance.now() - lastScrollTime < 300) check();
+          else resolve();
+        }, 16);
       }
     };
     check();
@@ -86,6 +94,10 @@ function enqueueMermaidRender(task: () => Promise<void>) {
 }
 
 export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source: string }) {
+  return <MermaidPreview key={source} source={source} />;
+});
+
+function MermaidPreview({ source }: { source: string }) {
   const figureRef = useRef<HTMLElement>(null);
   const [svg, setSvg] = useState(() => readCachedSvg(source));
   const [visible, setVisible] = useState(() => !!readCachedSvg(source));
@@ -132,23 +144,11 @@ export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source:
     const element = figureRef.current;
     if (!element) return;
     if (typeof IntersectionObserver === "undefined") { queueMicrotask(() => setVisible(true)); return; }
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
     const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      setVisible(true);
-      observer.disconnect();
-      if (idleTimer !== null) clearTimeout(idleTimer);
-    }, { rootMargin: "1800px" });
+      setVisible(entries.some(entry => entry.isIntersecting));
+    }, { rootMargin: "300px" });
     observer.observe(element);
-    // Also queue offscreen diagrams in the background after initial paint so they are already sized before scrolling reaches them.
-    idleTimer = setTimeout(() => {
-      setVisible(true);
-      observer.disconnect();
-    }, 600);
-    return () => {
-      observer.disconnect();
-      if (idleTimer !== null) clearTimeout(idleTimer);
-    };
+    return () => observer.disconnect();
   }, [source, svg]);
 
   useEffect(() => {
@@ -169,6 +169,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source:
       }
       try {
         const { default: mermaid } = await import("mermaid");
+        await waitForScrollAndIdle(() => active);
         if (!active) return;
         if (configuredVersion !== STYLE_VERSION) {
           mermaid.initialize({
@@ -243,4 +244,4 @@ export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source:
       <div className={`mermaid-modal-viewport${actualSize ? " is-actual-size" : ""}`}><div className="mermaid-modal-svg" dangerouslySetInnerHTML={{ __html: svg }} /></div>
     </div>, document.body)}
   </figure>;
-});
+}

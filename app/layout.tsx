@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { PwaRegister } from "@/components/pwa-register";
+import { PerformanceRecorder } from "@/components/performance-recorder";
 import "./globals.css";
 import "./workspace.css";
 import "./home.css";
@@ -24,5 +25,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#1d6c56", viewportFit: "cover" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  return <html lang="zh-CN"><body>{children}<PwaRegister /></body></html>;
+  return <html lang="zh-CN"><body>{children}<PwaRegister /><PerformanceRecorder /></body></html>;
 }

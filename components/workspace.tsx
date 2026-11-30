@@ -345,6 +345,10 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   useEffect(() => {
     if (!db) { queueMicrotask(() => setReady(true)); return; }
     const offlineIdentityKey = "im:offline-identity";
+    let disposed = false;
+    const startupTimer = window.setTimeout(() => {
+      if (!disposed) setError("登录会话初始化超时，请检查网络连接后重试。");
+    }, 15000);
     function applyUser(next: User | null) {
       if (authUserIdRef.current !== (next?.id || null)) {
         authUserIdRef.current = next?.id || null;
@@ -394,7 +398,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setUser(next);
     }
     function remember(user: User) {
-      window.localStorage.setItem(offlineIdentityKey, JSON.stringify({ id: user.id, email: user.email }));
+      try { window.localStorage.setItem(offlineIdentityKey, JSON.stringify({ id: user.id, email: user.email })); } catch { /* Storage may be unavailable; keep the live session. */ }
     }
     function restoreOfflineUser(): User | null {
       try {
@@ -403,17 +407,25 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       } catch { return null; }
     }
     if (!navigator.onLine) {
+      window.clearTimeout(startupTimer);
       applyUser(restoreOfflineUser());
       queueMicrotask(() => { setOffline(true); setReady(true); });
     } else {
-      db.auth.getSession().then(({ data }) => {
+      db.auth.getSession().then(({ data, error: sessionError }) => {
+        if (disposed) return;
+        if (sessionError) throw sessionError;
         if (data.session?.user) { remember(data.session.user); applyUser(data.session.user); }
         else if (!navigator.onLine) { applyUser(restoreOfflineUser()); setOffline(true); }
         else applyUser(null);
         setReady(true);
+        window.clearTimeout(startupTimer);
+      }).catch(() => {
+        if (!disposed) setError("无法初始化登录会话，请检查网络连接后重试。");
+        window.clearTimeout(startupTimer);
       });
     }
     const { data: listener } = db.auth.onAuthStateChange((event, session) => {
+      if (disposed) return;
       if (session?.user) { remember(session.user); applyUser(session.user); setOffline(!navigator.onLine); }
       else if (event === "SIGNED_OUT" && navigator.onLine) {
         if (authUserIdRef.current) clearLibraryCache(authUserIdRef.current);
@@ -421,9 +433,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         applyUser(null);
       }
       else if (navigator.onLine) applyUser(null);
-      if (event === "INITIAL_SESSION") setReady(true);
+      if (event === "INITIAL_SESSION") { setReady(true); window.clearTimeout(startupTimer); }
     });
-    return () => listener.subscription.unsubscribe();
+    return () => { disposed = true; window.clearTimeout(startupTimer); listener.subscription.unsubscribe(); };
   }, [applyCachedLibrary, initialTopicId]);
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
@@ -1147,7 +1159,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     finally { setDeletingTopicId(null); }
   }
 
-  if (!ready) return <div className="center-screen">正在载入知识库…</div>;
+  if (!ready) return <div className="center-screen">{error ? <><p role="alert">{error}</p><button type="button" onClick={() => window.location.reload()}>重新加载</button></> : "正在载入知识库…"}</div>;
   if (!db) return <div className="center-screen setup"><div className="brand-mark">IM</div><h1>Interview Master</h1><p>先配置 Supabase 环境变量并执行数据库迁移，即可开始使用。</p><code>NEXT_PUBLIC_SUPABASE_URL · NEXT_PUBLIC_SUPABASE_ANON_KEY</code></div>;
   if (!user) return <AuthScreen />;
 
