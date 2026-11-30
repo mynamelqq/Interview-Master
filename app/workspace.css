@@ -114,3 +114,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 @media(max-width:1450px){.reader:has(.article) .reader-toolbar-actions .reader-top-toggle{right:220px}}
 @media(max-width:1180px){.reader:has(.article) .reader-toolbar-actions .reader-top-toggle{right:20px}}
 @media(max-width:760px){.reader:has(.article) .reader-toolbar-actions .reader-top-toggle{right:16px;bottom:max(20px,env(safe-area-inset-bottom))}}
+.article .point-block{content-visibility:auto;contain-intrinsic-size:420px}
+.focus-point{content-visibility:auto;contain-intrinsic-size:420px}
