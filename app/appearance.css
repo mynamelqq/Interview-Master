@@ -1,0 +1,18 @@
+.profile-card{margin:24px 0;padding:24px;border:1px solid var(--line);border-radius:14px;background:var(--white)}
+.profile-card h2{margin:0 0 16px;font-size:19px;color:var(--ink)}
+.profile-card p{margin:-5px 0 18px;color:var(--muted);font-size:13px;line-height:1.6}
+.profile-details{display:grid;gap:0;margin:0}
+.profile-details>div{display:flex;justify-content:space-between;gap:20px;padding:13px 0;border-top:1px solid var(--line)}
+.profile-details dt{color:var(--muted);font-size:13px}
+.profile-details dd{margin:0;color:var(--ink);font-size:13px;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.appearance-options{display:flex;flex-wrap:wrap;gap:9px}
+.appearance-options button{min-height:42px;padding:8px 15px;border:1px solid var(--line);border-radius:9px;background:var(--white);color:var(--ink)}
+.appearance-options button[aria-pressed="true"]{border-color:var(--green);background:var(--mint);color:var(--green);font-weight:700}
+html[data-theme="dark"]{color-scheme:dark;--ink:#e7eee9;--muted:#a0b4a8;--line:#35473e;--paper:#151d19;--green:#80cfa6;--mint:#20372b;--white:#1d2922}
+html[data-theme="dark"] body,html[data-theme="dark"] .main-area,html[data-theme="dark"] .mobile-bar{background:var(--paper);color:var(--ink)}
+html[data-theme="dark"] .app-sidebar,html[data-theme="dark"] .workspace-topbar,html[data-theme="dark"] .mobile-nav,html[data-theme="dark"] .reader-body,html[data-theme="dark"] .reader-left,html[data-theme="dark"] .reader-right,html[data-theme="dark"] .profile-card,html[data-theme="dark"] .topic-tile,html[data-theme="dark"] .library-row,html[data-theme="dark"] .mobile-saved-list button,html[data-theme="dark"] .mobile-card-entry,html[data-theme="dark"] .mobile-continue-entry{background:var(--white);color:var(--ink);border-color:var(--line)}
+html[data-theme="dark"] .page-title,html[data-theme="dark"] .mobile-profile h1,html[data-theme="dark"] .mobile-section-title h2,html[data-theme="dark"] .mobile-saved-list button,html[data-theme="dark"] .mobile-home-intro h1,html[data-theme="dark"] .topic-tile strong{color:var(--ink)}
+html[data-theme="dark"] .nav-list button.active,html[data-theme="dark"] .reader-topic.selected{background:var(--mint);color:var(--green)}
+html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:var(--white);color:var(--ink);border-color:var(--line)}
+html[data-theme="dark"] .primary-btn,html[data-theme="dark"] .brand-mark{background:#357f5d;color:#fff}
+@media(max-width:760px){.profile-card{margin:18px 0;padding:18px}.profile-details>div{align-items:flex-start}}

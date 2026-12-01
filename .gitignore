@@ -44,4 +44,6 @@ next-env.d.ts
 .idea/
 test/*
 !test/visual-enhancement.test.mjs
+!test/library-preferences.test.mjs
+!test/user-profile.test.mjs
 tests
