@@ -117,3 +117,30 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .reader-left,.reader-right{contain:layout style paint}
 .code-block{contain:layout paint}
 .katex-mathml{pointer-events:none}
+.sidebar-admin-status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-weight:600}
+.sidebar-admin-status.is-online{color:#21835d}.sidebar-admin-status.is-offline{color:#a87236}
+.sidebar-status-dot{width:7px;height:7px;flex:none;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 14%,transparent)}
+.sidebar-bottom .sidebar-account{display:flex;align-items:center;gap:10px;flex:1;min-width:0;margin:-5px -4px;padding:5px 4px;border-radius:10px;text-align:left;color:var(--ink);font-size:inherit}
+.sidebar-account .profile-dot{flex:none}.sidebar-account .profile-text{min-width:0}
+.sidebar-account:hover,.sidebar-account[aria-current="page"]{background:var(--mint)}
+.sidebar-account:hover .profile-text strong{color:var(--green)}
+.sidebar-bottom{position:relative}
+.sidebar-account-chevron{margin-left:auto;color:var(--muted);font-size:15px;transition:transform .15s}
+.sidebar-account[aria-expanded="true"] .sidebar-account-chevron{transform:rotate(180deg)}
+.sidebar-account-popover{position:absolute;left:0;bottom:calc(100% + 10px);z-index:50;width:min(280px,calc(100vw - 32px));padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--white);box-shadow:0 16px 45px #142d2440;color:var(--ink)}
+.sidebar-account-menu-title{padding:10px 11px 8px;color:var(--muted);font-size:12px;font-weight:700}
+.sidebar-bottom .sidebar-account-popover>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:40px;padding:9px 11px;border-radius:7px;color:var(--ink);font-size:13px;text-align:left}
+.sidebar-bottom .sidebar-account-popover>button:hover{background:var(--mint)}
+.sidebar-account-theme{margin:7px 0;padding:14px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.sidebar-account-theme>strong{display:block;margin-bottom:11px;font-size:12px}
+.sidebar-account-theme .appearance-options{gap:6px;flex-wrap:nowrap}
+.sidebar-account-theme .appearance-options button{flex:1;min-height:36px;padding:6px 4px;font-size:11px;white-space:nowrap}
+.sidebar-bottom .sidebar-account-popover>.sidebar-menu-signout{color:#a24b40}
+.shell-nav-collapsed .sidebar-account-chevron{display:none}
+.shell-nav-collapsed .sidebar-bottom>.sidebar-account{display:flex;flex:none;justify-content:center}
+@media(max-width:760px){.shell-nav-collapsed .sidebar-bottom>.sidebar-account{flex:1;justify-content:flex-start}}
+@media(min-width:761px){
+  .app-sidebar{height:100dvh;min-height:0;overflow:visible;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+  .app-sidebar .nav-list{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;scrollbar-width:thin}
+  .app-sidebar .sidebar-bottom{flex:none;min-height:65px;padding-top:14px}
+}

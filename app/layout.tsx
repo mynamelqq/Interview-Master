@@ -16,6 +16,7 @@ import "./visuals.css";
 import "./appearance.css";
 import "./feedback.css";
 import "./auth.css";
+import "./notifications.css";
 import "katex/dist/katex.min.css";
 import "highlight.js/styles/github-dark.css";
 

@@ -32,15 +32,17 @@ import { ModelGroupPicker, type ModelGroupDraft } from "@/components/model-group
 import type { AiModelGroup } from "@/lib/ai-model-groups";
 import { MobileHome } from "@/components/mobile-home";
 import { AppearanceSettings } from "@/components/appearance-settings";
+import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
 import { FeedbackCenter, PointFeedbackForm } from "@/components/point-feedback";
 import { getOfflineTopic, listOfflineTopicIds, listOfflineTopics, removeOfflineTopic, saveOfflineTopic, type OfflineTopic } from "@/lib/offline-topics";
 import { clearLibraryCache, isLibraryCacheFresh, readLibraryCache, readLibraryCacheSync, readLibraryScope, saveLibraryScope, writeLibraryCache, type LibraryCacheEntry, type TopicInsight } from "@/lib/library-cache";
 import { canRenderLibraryWithoutInsights, DEFAULT_LIBRARY_PREFERENCES, isLibrarySort, LIBRARY_SORT_OPTIONS, readLibraryPreferences, saveLibraryPreferences, sortLibraryTopics, type LibraryPreferences } from "@/lib/library-topics";
 import { normalizeDisplayName, userDisplayName } from "@/lib/user-profile";
+import { NotificationBell, NotificationDrawer, NotificationPublisher, useNotifications } from "@/components/notifications";
 import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
 
-type View = "home" | "library" | "favorites" | "notes" | "drafts" | "create" | "reader" | "browse" | "profile" | "feedback";
+type View = "home" | "library" | "favorites" | "notes" | "drafts" | "create" | "reader" | "browse" | "profile" | "feedback" | "notifications";
 const VIEW_TITLES: Record<View, string> = {
   home: "学习首页",
   library: "我的知识库",
@@ -52,6 +54,7 @@ const VIEW_TITLES: Record<View, string> = {
   browse: "随便看看",
   profile: "我的数据",
   feedback: "反馈中心",
+  notifications: "发布通知",
 };
 type PointsLoad = { topicId: string | null; status: "idle" | "loading" | "loaded" | "error" };
 type RetryAllProgress = { attempted: number; total: number; started: number; rejected: number; running: boolean; message?: string };
@@ -103,6 +106,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const authUserIdRef = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);
+  const notifications = useNotifications(currentUserId, offline);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const closeNotifications = useCallback(() => setNotificationOpen(false), []);
   const [offlineTopics, setOfflineTopics] = useState<OfflineTopic[]>([]);
   const [savedOfflineIds, setSavedOfflineIds] = useState<string[]>([]);
   const [view, setView] = useState<View>(initialTopicId ? "reader" : "home");
@@ -376,6 +382,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         setSelectedModelGroupId("");
         setJobsLoaded(false);
         setTaskDrawerOpen(false);
+        setNotificationOpen(false);
         setTopicInsights({});
         setInsightsStatus("loading");
         setSearchPoints([]);
@@ -887,7 +894,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     return () => cancelAnimationFrame(frame);
   }, [view, mode, pointsLoad]);
   function navigate(next: View) {
-    if ((next === "create" || next === "drafts" || next === "feedback") && isAdmin !== true) return;
+    if ((next === "create" || next === "drafts" || next === "feedback" || next === "notifications") && isAdmin !== true) return;
     setView(next); setError(""); setFocus(false); setMobileNavOpen(false);
     setReadingNavOpen(false);
     window.history.pushState({ workspaceView: next }, "", "/");
@@ -1181,14 +1188,15 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         <button className={view === "notes" ? "active" : ""} onClick={() => navigate("notes")}><span>✎</span>我的笔记</button>
         <button className={view === "profile" ? "active" : ""} onClick={() => navigate("profile")}><span>◉</span>我的数据</button>
         {isAdmin && <button className={view === "feedback" ? "active" : ""} onClick={() => navigate("feedback")}><span>✉</span>反馈中心</button>}
+        {isAdmin && <button className={view === "notifications" ? "active" : ""} onClick={() => navigate("notifications")}><span>🔔</span>发布通知</button>}
         {isAdmin && <button className={view === "drafts" || (view === "reader" && selected?.status === "draft") ? "active" : ""} onClick={() => navigate("drafts")}><span>▣</span>草稿箱 <small>{draftTopics.length}</small></button>}
         {isAdmin && <button className={view === "create" ? "active" : ""} onClick={() => navigate("create")}><span>✳</span>AI 创建专题</button>}{isAdmin && <button onClick={() => router.push("/visuals")}><span>◇</span>视觉增强中心</button>}
       </nav>
-      <div className="sidebar-bottom"><div className="profile-dot">{userDisplayName(user).slice(0, 1).toUpperCase()}</div><div className="profile-text"><strong>{userDisplayName(user)}</strong><small>个人知识库</small></div><button aria-label="退出登录" title="退出登录" onClick={() => db?.auth.signOut()}>↪</button></div>
+      <SidebarAccountMenu name={userDisplayName(user)} isAdmin={isAdmin === true} offline={offline} onProfile={() => navigate("profile")} onSignOut={() => void db?.auth.signOut()} />
     </aside>
     <main className="main-area">
-      <div className="mobile-bar"><button className="mobile-menu-button" aria-label="打开导航" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>☰</button><button className="brand" onClick={() => navigate("home")}><span className="brand-mark">IM</span><strong>Interview Master</strong></button></div>
-      {view !== "reader" && <header className="workspace-topbar"><label className="workspace-search"><span aria-hidden="true">⌕</span><input aria-label="全局搜索专题和知识点" placeholder="搜索专题和知识点" value={query} onFocus={() => { if (view !== "library") navigate("library"); }} onChange={event => setQuery(event.target.value)} /></label><div className="topbar-end">{isAdmin && <button className="task-entry" onClick={() => setTaskDrawerOpen(true)}>生成任务{jobs.some(job => job.status === "pending" || job.status === "running") && <span>{jobs.filter(job => job.status === "pending" || job.status === "running").length} 进行中</span>}{!jobs.some(job => job.status === "pending" || job.status === "running") && jobs.some(job => job.status === "failed") && <span className="has-failure">有失败任务</span>}</button>}<span className="workspace-account">{user.email?.split("@")[0]}</span></div></header>}
+      <div className="mobile-bar"><button className="mobile-menu-button" aria-label="打开导航" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>☰</button><button className="brand" onClick={() => navigate("home")}><span className="brand-mark">IM</span><strong>Interview Master</strong></button><NotificationBell mobile unreadCount={notifications.unreadCount} expanded={notificationOpen} onClick={() => setNotificationOpen(true)} /></div>
+      {view !== "reader" && <header className="workspace-topbar"><label className="workspace-search"><span aria-hidden="true">⌕</span><input aria-label="全局搜索专题和知识点" placeholder="搜索专题和知识点" value={query} onFocus={() => { if (view !== "library") navigate("library"); }} onChange={event => setQuery(event.target.value)} /></label><div className="topbar-end"><NotificationBell unreadCount={notifications.unreadCount} expanded={notificationOpen} onClick={() => setNotificationOpen(true)} />{isAdmin && <button className="task-entry" onClick={() => setTaskDrawerOpen(true)}>生成任务{jobs.some(job => job.status === "pending" || job.status === "running") && <span>{jobs.filter(job => job.status === "pending" || job.status === "running").length} 进行中</span>}{!jobs.some(job => job.status === "pending" || job.status === "running") && jobs.some(job => job.status === "failed") && <span className="has-failure">有失败任务</span>}</button>}<span className="workspace-account">{userDisplayName(user)}</span></div></header>}
       {error && <div role="alert" className="error-banner">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {view === "home" && <MobileHome
         recommendation={publishedTopics.find(topic => topic.id === recommendations[0]?.topic_id) || publishedTopics[0] || null}
@@ -1243,6 +1251,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       {view === "browse" && (insightsStatus === "loaded" && recommendationPreferencesReady ? <CasualCards userId={user.id} points={preferredRecommendationPool} activities={pointActivity} topics={publishedTopics} categories={categories} offline={offline} onSeen={onCardSeen} onControl={setPointControl} onExit={() => navigate("home")} onOpenTopic={id => openTopic(id)} /> : <div className="page-wrap empty" role="status">{insightsStatus === "error" ? "知识卡片暂时无法加载，请刷新页面重试。" : "正在准备知识卡片…"}</div>)}
       {view === "profile" && <ProfilePanel user={user} offline={offline} topics={publishedTopics} categories={categories} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} offlineTopics={offlineTopics} onOpen={openTopic} onSignOut={() => { clearLibraryCache(user.id); window.localStorage.removeItem("im:offline-identity"); authUserIdRef.current = null; setUser(null); setOfflineTopics([]); setSavedOfflineIds([]); setTopics([]); void db?.auth.signOut({ scope: "local" }); }} />}
       {view === "feedback" && isAdmin && <FeedbackCenter onOpenPoint={(topicId, pointId) => openTopic(topicId, pointId)} onPointChanged={(pointId, content) => setPoints(current => content === undefined ? current.filter(point => point.id !== pointId) : current.map(point => point.id === pointId ? { ...point, content_md: content, verification_status: "checked" } : point))} />}
+      {view === "notifications" && isAdmin && <NotificationPublisher userId={user.id} />}
       {view === "drafts" && isAdmin && <DraftPanel topics={draftTopics} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} onOpen={openTopic} onCreate={() => navigate("create")} onDelete={topic => void deleteDraft(topic)} />}
       {view === "create" && isAdmin && <CreatePanel busy={busy} groups={modelGroups} groupsStatus={modelGroupsStatus} selectedGroupId={selectedModelGroupId} onSelectGroup={selectModelGroup} onSaveGroup={saveModelGroup} onGenerate={generate} onManual={createManual} onViewTasks={() => setTaskDrawerOpen(true)} />}
       {view === "reader" && focus && selected && mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded" && <FocusReader topic={selected} category={categoryName(selected.category_id)} sections={sections} points={points} visuals={visuals} notes={notes} userId={user.id} initialPointId={focusInitialPointId} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} savedOffline={savedOfflineIds.includes(selected.id)} onToggleOffline={() => void toggleOfflineTopic()} onOpenMenu={() => setMobileNavOpen(true)} backLabel={effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"} onBack={() => navigate(effectiveReaderReturnView)} canGenerateAnswers={isAdmin === true && !offline} canManageVisuals={isAdmin === true && !offline} onGenerateAnswer={generateFollowupAnswer} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setFocus(false); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); }} />}
@@ -1251,6 +1260,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       {view === "reader" && mode === "read" && pointsLoad.status === "loaded" && !offline && <ReadingActivityTracker key={`${selectedId}:${focus}`} onViewed={onPointViewed} />}
     </main><nav className="mobile-nav" aria-label="手机导航"><button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}><span aria-hidden="true">⌂</span>首页</button><button className={view === "library" ? "active" : ""} onClick={() => navigate("library")}><span aria-hidden="true">▤</span>知识库</button><button className={view === "browse" ? "active" : ""} onClick={() => navigate("browse")}><span aria-hidden="true">▧</span>卡片</button><button className={view === "profile" ? "active" : ""} onClick={() => navigate("profile")}><span aria-hidden="true">◉</span>我的</button></nav>
     {isAdmin && taskDrawerOpen && <TaskDrawer jobs={jobs} modelGroups={modelGroups} modelGroupsStatus={modelGroupsStatus} selectedModelGroupId={selectedModelGroupId} onSelectModelGroup={selectModelGroup} onClose={() => setTaskDrawerOpen(false)} onOpen={id => { setTaskDrawerOpen(false); openTopic(id); }} onRetry={retryJob} onRetryAll={() => void retryAllJobs()} retryAllProgress={retryAllProgress} onDelete={job => void deleteJob(job)} retryingJobId={retryingJobId} />}
+    {notificationOpen && <NotificationDrawer items={notifications.items} unreadCount={notifications.unreadCount} status={notifications.status} error={notifications.error} onClose={closeNotifications} onRefresh={() => void notifications.refresh()} onMarkRead={notifications.markRead} onMarkAllRead={notifications.markAllRead} />}
   </div>;
 }
 
