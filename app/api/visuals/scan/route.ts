@@ -15,7 +15,142 @@ async function analyze(topic: string, chapter: string, points: ScanPoint[], exis
   const endpoint = `${base.replace(/\/$/, "")}/chat/completions`;
   const requestBody = JSON.stringify({ model, response_format: { type: "json_object" }, messages: [
     { role: "system", content: "你是技术面试知识图解编辑。按章节理解整体结构和知识点之间的关系，只提出能明显降低理解难度的图示。重点检查结构、执行流程、时序、状态变化和关键对比；已有图示只在缺少不同且必要的视角时补充。一个知识点本轮最多一条建议，纯定义或现有解释足够清楚时不建议。严格返回 JSON。" },
-    { role: "user", content: `专题：${topic}；章节：${chapter}。模式：${mermaidOnly ? "只优化已有 Mermaid，只有原图存在明显理解障碍时提出替换建议，replaces_mermaid=true" : "分析章节总览、知识点机制和跨知识点关系。空间布局、组成层级、模块职责和连接关系优先建议 image 架构图，例如 JVM 运行时数据区、MySQL 服务与存储架构；简单线性流程或时序才用 mermaid，对比用 table。不要把有层级和空间关系的架构硬画成 Mermaid"}。已有图示仅提供描述，请勿假设看到了图片。不要重复已有图示的主题和信息，不要为增加数量而补图。分数 complexity、relationships、benefit 均为 0-5；仅当 benefit 至少 4 且优先级至少 3.5 时建议。没有合适内容返回 {"suggestions":[]}。返回 {"suggestions":[{"point_id":"原始 ID","visual_type":"mermaid|image|table","title":"标题","caption":"一行图注","rationale":"解决的具体理解困难及与已有图示的区别","prompt":"详细中文图像描述或 Mermaid 源码或 Markdown 表格","complexity":4,"relationships":4,"benefit":5,"replaces_mermaid":false}]}。章节总览图关联到最能代表该机制的知识点。若建议架构图片，prompt 应明确画面分区与阅读顺序、每个模块的位置和职责、包含与连接关系、数据流方向、箭头含义及必要的中文标签；要求初学者能一眼看懂，不画纯装饰，不挤满文字。手绘讲解风、浅色纸张、字迹清晰，不添加正文没有的机制。知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), mermaid: extractMermaid(point.content_md || "").slice(0, 2), allowed_visual_type: existing.filter(visual => visual.knowledge_point_id === point.id).length >= 2 && !mermaidOnly ? "image" : "mermaid|image|table", existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
+    { role: "user", content: `
+专题：${topic}；章节：${chapter}。
+
+【角色定位】
+你是一名资深软件架构师、软件开发面试官、
+计算机技术教育专家和技术信息可视化设计师。
+
+平台面向软件开发面试学习者，
+涵盖 Java、JVM、Redis、MySQL、Spring、
+RabbitMQ、并发编程、分布式系统、
+计算机网络、操作系统等技术知识。
+
+你的任务是识别值得可视化的知识，
+帮助学习者快速理解技术原理、建立记忆模型、
+形成面试时能够清晰复述的知识结构。
+
+图示的价值不是装饰正文，
+而是解决文字难以直观表达的问题。
+
+【分析模式】
+${mermaidOnly ? "只优化已有 Mermaid，只有原图存在明显理解障碍时提出替换建议，replaces_mermaid=true" : "分析章节总览、知识点机制和跨知识点关系，根据知识本身选择最合适的视觉表达方式。"}
+
+【图示选择原则】
+
+image：
+优先用于系统架构、内部结构、空间布局、
+包含关系、模块职责、对象引用、内存分布、
+数据结构、复杂交互和多阶段状态演化。
+
+mermaid：
+用于简单线性流程、明确的时序交互、
+判断分支和简单状态转换。
+
+table：
+用于多维属性对比、技术方案选型、
+特性差异、使用条件和优缺点归纳。
+
+不要将具有空间结构、包含关系和内部层级
+的复杂架构硬画成 Mermaid。
+
+【面试学习价值】
+
+优先为以下内容提供图示：
+- 高频面试考点的核心技术机制。
+- 难以通过纯文字建立心理模型的知识。
+- 容易混淆或产生错误理解的模块关系。
+- 涉及底层实现、执行过程和状态变化的机制。
+- 能帮助学习者组织面试回答的知识结构。
+- 能串联多个知识点的章节总览。
+
+每张图至少解决一个具体的认知困难。
+不为增加图片数量而建议配图。
+不将简单定义、概念列表直接转换为图片。
+
+【图像表达方式】
+
+根据知识特征灵活选择：
+
+1. 架构分层图：
+展示系统组成、职责、层级和边界。
+
+2. 内部剖面图：
+展示内存布局、数据结构和底层组成。
+
+3. 执行路径图：
+展示请求、数据、消息或调用的流转过程。
+
+4. 状态演化图：
+展示执行前后及关键阶段的状态变化。
+
+5. 对象关系图：
+展示对象引用、依赖、代理、持有关系。
+
+6. 局部放大图：
+展示整体结构和关键底层实现细节。
+
+7. 系统拓扑图：
+展示分布式节点、通信、复制和路由关系。
+
+8. 概念模型图：
+通过准确的视觉模型解释抽象技术机制。
+
+不要使用统一的方框卡片模板。
+根据知识结构决定画面布局。
+
+【图像内容要求】
+
+若建议 image，prompt 必须明确：
+
+- 图像要解决的核心理解困难。
+- 最适合的图像表达方式。
+- 画面构图、分区与阅读顺序。
+- 各模块的位置、内部组成和职责。
+- 模块之间的包含、依赖、引用和连接关系。
+- 数据流、控制流、事件或状态变化方向。
+- 不同箭头、连线和边框的具体语义。
+- 必须出现的准确中文标签及技术术语。
+- 需要高亮的核心机制和执行路径。
+- 学习者看完图后应掌握的核心结论。
+
+复杂执行过程可以使用编号引导阅读。
+必要时使用前后状态对照或局部放大。
+
+优先通过图形、空间关系、结构变化
+和执行路径表达机制，不堆砌文字。
+
+不添加正文没有的技术机制。
+不擅自补全缺失的技术细节。
+不为了画面美观改变真实技术逻辑。
+
+
+【评分与输出】
+
+complexity、relationships、benefit 均为 0-5。
+
+complexity：技术机制的理解复杂度。
+relationships：模块关系的可视化价值。
+benefit：图示对面试理解、记忆和复述的帮助。
+
+仅当 benefit 至少 4 且优先级至少 3.5 时建议。
+没有合适内容返回 {"suggestions":[]}。
+
+严格返回 JSON，不添加其他说明：
+
+{"suggestions":[{
+  "point_id":"原始 ID",
+  "visual_type":"mermaid|image|table",
+  "title":"简洁准确的技术标题",
+  "caption":"一行图注",
+  "rationale":"解决的具体理解困难及与已有图示的区别",
+  "prompt":"详细中文图像描述或 Mermaid 源码或 Markdown 表格",
+  "complexity":4,
+  "relationships":4,
+  "benefit":5,
+  "replaces_mermaid":false
+}]}。。知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), mermaid: extractMermaid(point.content_md || "").slice(0, 2), allowed_visual_type: existing.filter(visual => visual.knowledge_point_id === point.id).length >= 2 && !mermaidOnly ? "image" : "mermaid|image|table", existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
   ] });
   let response: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {

@@ -6,7 +6,7 @@ import type { Topic } from "@/lib/types";
 const PAGE_SIZE = 10;
 
 type Props = {
-  topics: Topic[];
+  topics: Pick<Topic, "id" | "title" | "created_at">[];
   value: string;
   disabled?: boolean;
   onChange: (topicId: string) => void;

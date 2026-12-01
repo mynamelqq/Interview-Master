@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionStorageSafe } from "@/lib/browser-storage";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -28,7 +29,7 @@ function readCachedSvg(source: string): string {
   if (mem) return mem;
   if (typeof window === "undefined") return "";
   try {
-    const stored = window.sessionStorage.getItem(SESSION_CACHE_PREFIX + hashSource(source));
+    const stored = sessionStorageSafe.getItem(SESSION_CACHE_PREFIX + hashSource(source));
     if (stored) {
       svgCache.set(source, stored);
       return stored;
@@ -83,7 +84,7 @@ function rememberSvg(source: string, renderedSvg: string) {
   }
   if (typeof window !== "undefined" && renderedSvg.length < 120_000) {
     try {
-      window.sessionStorage.setItem(SESSION_CACHE_PREFIX + hashSource(source), renderedSvg);
+      sessionStorageSafe.setItem(SESSION_CACHE_PREFIX + hashSource(source), renderedSvg);
     } catch { /* Session storage full; memory cache still holds it. */ }
   }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { localStorageSafe } from "@/lib/browser-storage";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -61,16 +62,16 @@ const FocusTimer = memo(function FocusTimer({ userId, topicId }: { userId: strin
   const [readSeconds, setReadSeconds] = useState(0);
   useEffect(() => {
     const key = `im:reading-time:${userId}:${topicId}`;
-    const saved = Number(window.localStorage.getItem(key) || 0);
+    const saved = Number(localStorageSafe.getItem(key) || 0);
     let seconds = Number.isFinite(saved) && saved > 0 ? saved : 0;
     queueMicrotask(() => setReadSeconds(seconds));
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       seconds += 1;
       setReadSeconds(seconds);
-      if (seconds % 10 === 0) window.localStorage.setItem(key, String(seconds));
+      if (seconds % 10 === 0) localStorageSafe.setItem(key, String(seconds));
     }, 1000);
-    return () => { window.clearInterval(timer); window.localStorage.setItem(key, String(seconds)); };
+    return () => { window.clearInterval(timer); localStorageSafe.setItem(key, String(seconds)); };
   }, [topicId, userId]);
   return <span>专注用时 <strong>{String(Math.floor(readSeconds / 60)).padStart(2, "0")}:{String(readSeconds % 60).padStart(2, "0")}</strong></span>;
 });
@@ -192,7 +193,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
       });
     }
     try {
-      localBookmark = JSON.parse(window.localStorage.getItem(positionKey) || "null") as ReadingBookmark | null;
+      localBookmark = JSON.parse(localStorageSafe.getItem(positionKey) || "null") as ReadingBookmark | null;
       if (localBookmark && Number.isFinite(localBookmark.progress)) restore(localBookmark);
     } catch { queueMicrotask(() => setBookmark(null)); }
     if (navigator.onLine && db) {
@@ -203,7 +204,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
           return;
         }
         const remote = { pointId: data.point_id, progress: data.progress, savedAt: data.updated_at };
-        window.localStorage.setItem(positionKey, JSON.stringify(remote));
+        localStorageSafe.setItem(positionKey, JSON.stringify(remote));
         if (!movedRef.current) restore(remote);
       });
     }
@@ -211,10 +212,10 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
       if (!movedRef.current) return;
       const pointId = activeIdRef.current;
       const savedAt = new Date().toISOString();
-      window.localStorage.setItem(positionKey, JSON.stringify({ progress: latestProgress, pointId, savedAt }));
-      if (pointId) window.localStorage.setItem(`im:last-point:${userId}:${topic.id}`, pointId);
-      window.localStorage.setItem(`im:last-topic:${userId}`, topic.id);
-      window.localStorage.setItem(`im:last-topic-at:${userId}`, savedAt);
+      localStorageSafe.setItem(positionKey, JSON.stringify({ progress: latestProgress, pointId, savedAt }));
+      if (pointId) localStorageSafe.setItem(`im:last-point:${userId}:${topic.id}`, pointId);
+      localStorageSafe.setItem(`im:last-topic:${userId}`, topic.id);
+      localStorageSafe.setItem(`im:last-topic-at:${userId}`, savedAt);
       if (navigator.onLine && db) void db.from("user_reading_positions").upsert({ user_id: userId, topic_id: topic.id, point_id: pointId, progress: latestProgress, updated_at: savedAt }, { onConflict: "user_id,topic_id" });
     }
     function readProgress(): number {

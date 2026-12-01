@@ -27,31 +27,18 @@ export async function POST(request: Request) {
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "模型分组不可用" }, { status: 400 }); }
   const { error: queueError } = await db.rpc("claim_generation_jobs", { p_limit: 0 });
   if (queueError) return Response.json({ error: `生成队列不可用（${queueError.code}）：${queueError.message}` }, { status: 503 });
-  const normalizedTitles = titles.map(title => title.trim());
-  const { data: existingTopics, error: duplicateCheckError } = await db.from("topics")
-    .select("title").neq("status", "archived").neq("generation_status", "failed").in("title", [...new Set(normalizedTitles)]);
-  if (duplicateCheckError) return Response.json({ error: "检查同名专题失败，请稍后重试" }, { status: 503 });
-  const existingTitles = new Set((existingTopics || []).map(topic => topic.title));
-  const queuedTitles = new Set<string>();
-  const created: { title: string; topicId: string; jobId: string }[] = [];
-  const skipped: { title: string; reason: string }[] = [];
-  const failed: { title: string; error: string; jobId?: string }[] = [];
-  for (const title of normalizedTitles) {
-    if (existingTitles.has(title) || queuedTitles.has(title)) {
-      skipped.push({ title, reason: existingTitles.has(title) ? "已有同名专题" : "本次提交已有同名专题" });
-      continue;
-    }
-    const { data: topic, error: topicError } = await db.from("topics").insert({ user_id: auth.user.id, title, difficulty: body.difficulty || 2, status: "draft", generation_status: "pending" }).select("id").single();
-    if (topicError || !topic) { failed.push({ title, error: topicError?.message || "创建专题失败" }); continue; }
-    const { data: job, error: jobError } = await db.from("topic_generation_jobs").insert({ user_id: auth.user.id, topic_id: topic.id, input_title: title, model_name: config.model, model_group_id: body.groupId && body.groupId !== "env" ? body.groupId : null, prompt_version: "v6", status: "pending" }).select("id").single();
-    if (jobError || !job) {
-      await db.from("topics").delete().eq("id", topic.id);
-      failed.push({ title, error: jobError?.message || "创建任务失败" });
-      continue;
-    }
-    queuedTitles.add(title);
-    created.push({ title, topicId: topic.id, jobId: job.id });
+  if (body.difficulty !== undefined && (!Number.isInteger(body.difficulty) || body.difficulty < 1 || body.difficulty > 5)) {
+    return Response.json({ error: "难度须为 1 至 5 的整数" }, { status: 400 });
   }
+  const { data: result, error: enqueueError } = await db.rpc("enqueue_generation_topics", {
+    p_titles: titles.map(title => title.trim()),
+    p_difficulty: body.difficulty ?? 2,
+    p_model: config.model,
+    p_group_id: body.groupId && body.groupId !== "env" ? body.groupId : null,
+  });
+  if (enqueueError) return Response.json({ error: "创建生成任务失败，请确认数据库迁移已应用" }, { status: 503 });
+  const { created, skipped } = result as { created: { title: string; topicId: string; jobId: string }[]; skipped: { title: string; reason: string }[] };
+  const failed: { title: string; error: string }[] = [];
   if (created.length) after(() => dispatchGenerationJobs(token));
   return Response.json({ created, skipped, failed, status: created.length ? "pending" : skipped.length && !failed.length ? "skipped" : "failed", ...(titles.length === 1 && created[0] ? { topicId: created[0].topicId, jobId: created[0].jobId } : {}) }, { status: created.length ? 202 : skipped.length && !failed.length ? 200 : 500 });
 }

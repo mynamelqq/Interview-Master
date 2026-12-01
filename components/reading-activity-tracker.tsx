@@ -1,11 +1,12 @@
 "use client";
 
+import { EFFECTIVE_READING_SECONDS } from "@/lib/reading-engagement";
 import { useEffect } from "react";
 import { getBrowserClient } from "@/lib/supabase";
 
 type ActivityDelta = { knowledge_point_id: string; views: number; seconds: number; cards: number };
 
-export function ReadingActivityTracker({ onViewed }: { onViewed: (id: string) => void }) {
+export function ReadingActivityTracker({ onViewed, onEngaged }: { onViewed: (id: string) => void; onEngaged: (id: string) => void }) {
   useEffect(() => {
     const db = getBrowserClient();
     if (!db) return;
@@ -64,6 +65,7 @@ export function ReadingActivityTracker({ onViewed }: { onViewed: (id: string) =>
         add(id, 1, 8);
         onViewed(id);
       } else if (duration > 8) add(id, 0, 1);
+      if (duration === EFFECTIVE_READING_SECONDS) onEngaged(id);
     }, 1000);
     const batchTimer = window.setInterval(() => { void flush(); }, 20000);
     const onVisibility = () => { if (document.visibilityState === "hidden") { for (const id of seconds.keys()) if (!viewed.has(id)) seconds.delete(id); void flush(); } };
@@ -79,6 +81,6 @@ export function ReadingActivityTracker({ onViewed }: { onViewed: (id: string) =>
       authListener.subscription.unsubscribe();
       void flush();
     };
-  }, [onViewed]);
+  }, [onViewed, onEngaged]);
   return null;
 }

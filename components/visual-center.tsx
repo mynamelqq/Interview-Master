@@ -20,7 +20,7 @@ const db = getBrowserClient();
 
 export function VisualCenter() {
   const [access, setAccess] = useState<"loading" | "admin" | "denied">("loading");
-  const [topics, setTopics] = useState<Topic[]>([]);
+  const [topics, setTopics] = useState<Pick<Topic, "id" | "title" | "created_at">[]>([]);
   const [topicId, setTopicId] = useState("");
   const [points, setPoints] = useState<KnowledgePoint[]>([]);
   const [visuals, setVisuals] = useState<Visual[]>([]);
@@ -51,11 +51,11 @@ export function VisualCenter() {
 
   const loadTopics = useCallback(async () => {
     if (!db) return;
-    const all: Topic[] = [];
+    const all: Pick<Topic, "id" | "title" | "created_at">[] = [];
     for (let start = 0; ; start += 500) {
-      const { data, error: loadError } = await db.from("topics").select("*").eq("status", "published").order("created_at", { ascending: false }).range(start, start + 499);
+      const { data, error: loadError } = await db.from("topics").select("id,title,created_at").eq("status", "published").order("created_at", { ascending: false }).range(start, start + 499);
       if (loadError) throw loadError;
-      all.push(...(data as Topic[] || []));
+      all.push(...(data as Pick<Topic, "id" | "title" | "created_at">[] || []));
       if (!data || data.length < 500) break;
     }
     setTopics(all);

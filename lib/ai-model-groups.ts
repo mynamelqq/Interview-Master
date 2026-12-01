@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type AiModelConfig = { baseUrl: string; model: string; apiKey: string };
+export type AiModelConfig = { baseUrl: string; model: string; apiKey: string; signal?: AbortSignal };
 export type AiModelGroup = { id: string; name: string; baseUrl: string; model: string; source: "environment" | "custom" };
 
 function encryptionKey(): Buffer {

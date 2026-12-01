@@ -38,6 +38,7 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, r
       if (progressError) throw progressError;
     }
 
+    config.signal?.throwIfAborted();
     const categoryId = matchCategoryId(outline.category, categories);
     if (replaceExisting) {
       const answerFocus = outline.answer_focus;

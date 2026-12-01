@@ -77,7 +77,7 @@ async function completion(system: string, user: string, stage: string, config?: 
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ model, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-    signal: AbortSignal.timeout(stage === "question_answer_validation_failed" ? 60000 : 2000000),
+    signal: config?.signal ? AbortSignal.any([config.signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(stage === "question_answer_validation_failed" ? 60000 : 120000),
   });
   if (!response.ok) {
     const body = await response.text();

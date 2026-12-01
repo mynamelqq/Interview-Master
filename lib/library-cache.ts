@@ -1,3 +1,4 @@
+import { getBrowserStorage } from "./browser-storage.ts";
 import type { PointActivity, PointCandidate } from "./point-recommendations";
 import type { Category, Topic } from "./types";
 
@@ -119,7 +120,7 @@ function pruneStorageScopes(storage: Storage, userId: string, keepLatest = MAX_S
   else storage.removeItem(indexKey);
 }
 
-export function readLibraryCacheSync(userId: string, storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null, now = Date.now()): LibraryCacheEntry | null {
+export function readLibraryCacheSync(userId: string, storage: Storage | null = getBrowserStorage(), now = Date.now()): LibraryCacheEntry | null {
   const inMemory = memoryCache.get(userId);
   if (inMemory && isValidLibraryCacheEntry(inMemory, userId, now)) return inMemory;
   if (inMemory) memoryCache.delete(userId);
@@ -139,7 +140,7 @@ export function readLibraryCacheSync(userId: string, storage: Storage | null = t
   }
 }
 
-export async function readLibraryCache(userId: string, storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null, now = Date.now()): Promise<LibraryCacheEntry | null> {
+export async function readLibraryCache(userId: string, storage: Storage | null = getBrowserStorage(), now = Date.now()): Promise<LibraryCacheEntry | null> {
   const syncEntry = readLibraryCacheSync(userId, storage, now);
   if (syncEntry) return syncEntry;
   try {
@@ -154,7 +155,7 @@ export async function readLibraryCache(userId: string, storage: Storage | null =
 
 export function writeLibraryCache(
   entry: Omit<LibraryCacheEntry, "version">,
-  storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null,
+  storage: Storage | null = getBrowserStorage(),
 ): LibraryCacheEntry {
   const record: LibraryCacheEntry = { ...entry, version: 1 };
   memoryCache.set(entry.userId, record);
@@ -175,7 +176,7 @@ export function writeLibraryCache(
   return record;
 }
 
-export function clearLibraryCache(userId: string, storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null) {
+export function clearLibraryCache(userId: string, storage: Storage | null = getBrowserStorage()) {
   memoryCache.delete(userId);
   if (storage) {
     try {
@@ -193,7 +194,7 @@ export function clearLibraryCache(userId: string, storage: Storage | null = type
   }
 }
 
-export function saveLibraryScope(userId: string, ids: string[], storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null): string {
+export function saveLibraryScope(userId: string, ids: string[], storage: Storage | null = getBrowserStorage()): string {
   const key = crypto.randomUUID();
   if (!storage) return key;
   const fullKey = `${SCOPE_KEY_PREFIX}${userId}:${key}`;
@@ -206,12 +207,12 @@ export function saveLibraryScope(userId: string, ids: string[], storage: Storage
     tracked.push(fullKey);
     storage.setItem(indexKey, JSON.stringify(tracked.slice(-MAX_SCOPE_ENTRIES)));
   } catch {
-    pruneStorageScopes(storage, userId, 0);
+    try { pruneStorageScopes(storage, userId, 0); } catch { /* Storage may be blocked. */ }
   }
   return key;
 }
 
-export function readLibraryScope(userId: string, search = typeof window !== "undefined" ? window.location.search : "", storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null): string[] {
+export function readLibraryScope(userId: string, search = typeof window !== "undefined" ? window.location.search : "", storage: Storage | null = getBrowserStorage()): string[] {
   const key = new URLSearchParams(search).get("scope");
   if (!key || !storage) return [];
   try {

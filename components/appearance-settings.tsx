@@ -1,5 +1,6 @@
 "use client";
 
+import { localStorageSafe } from "@/lib/browser-storage";
 import { useEffect, useState } from "react";
 
 type Appearance = "system" | "light" | "dark";
@@ -7,7 +8,7 @@ const STORAGE_KEY = "im:appearance";
 
 function readAppearance(): Appearance {
   try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
+    const value = localStorageSafe.getItem(STORAGE_KEY);
     return value === "light" || value === "dark" ? value : "system";
   } catch { return "system"; }
 }
@@ -39,7 +40,7 @@ export function AppearancePicker() {
 
   function select(value: Appearance) {
     setAppearance(value);
-    try { window.localStorage.setItem(STORAGE_KEY, value); } catch { /* The choice still applies for this visit. */ }
+    try { localStorageSafe.setItem(STORAGE_KEY, value); } catch { /* The choice still applies for this visit. */ }
     applyAppearance(value);
     window.dispatchEvent(new Event("im:appearance-change"));
   }

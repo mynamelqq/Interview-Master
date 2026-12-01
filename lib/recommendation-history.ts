@@ -1,3 +1,5 @@
+import { localStorageSafe } from "./browser-storage.ts";
+
 export type RecommendationHistory = { id: string; shownAt: number }[];
 
 export const RECOMMENDATION_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -18,12 +20,12 @@ export function rememberRecommendations(history: RecommendationHistory, ids: str
 
 export function readRecommendationHistory(key: string): RecommendationHistory {
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(key) || "[]");
+    const value: unknown = JSON.parse(localStorageSafe.getItem(key) || "[]");
     return Array.isArray(value) ? value.filter((item): item is { id: string; shownAt: number } =>
       typeof item?.id === "string" && typeof item?.shownAt === "number") : [];
   } catch { return []; }
 }
 
 export function saveRecommendationHistory(key: string, history: RecommendationHistory) {
-  try { window.localStorage.setItem(key, JSON.stringify(history)); } catch { /* Storage may be unavailable. */ }
+  try { localStorageSafe.setItem(key, JSON.stringify(history)); } catch { /* Storage may be unavailable. */ }
 }

@@ -45,3 +45,51 @@ AI 技术面试知识库的首条垂直链路：注册登录与邮箱确认 → 
 再执行 `202611280003_visual_review_status.sql`，增加“未通过”审核状态。视觉建议按待审核、已通过、未通过分栏；标记未通过不会删除建议，可恢复后重新审核。
 
 当前仓库没有 Supabase 项目凭据或 AI API Key，因此数据库迁移和真实生成链路需要在配置后验证。
+
+
+### 生成任务可靠性迁移
+
+部署本次代码前，按顺序应用 `supabase/migrations/202612010004_generation_reliability.sql`。
+专题及任务批量创建在一个事务内完成；队列认领时回收超过 6 分钟的运行任务，标记失败并释放名额，可由管理员手动重试。AI 单次调用最多 120 秒，单个生成任务的 AI 总预算为 240 秒，预留数据库写入时间。
+
+需要关闭浏览器后继续消费队列时，在独立常驻进程运行 `npm run worker:generation`。
+在 `.env.local` 配置 `GENERATION_WORKER_ORIGIN`（当前应用地址）、`GENERATION_WORKER_EMAIL` 和 `GENERATION_WORKER_PASSWORD`，以及已有的 Supabase URL 和 anon key。不要提交密码。
+worker 使用普通登录并自动刷新会话，每 15 秒触发受管理员权限保护的 dispatch 接口；每个管理员需使用自己的 worker 身份，因为队列按任务所有者认领。生产环境使用进程管理器维护 worker，并确保应用托管支持 `after` 和 300 秒执行期限。
+
+
+### 自动化验证
+
+- `npm test`：运行 `test/` 和 `tests/` 下的领域、缓存和存储回归测试。两个目录均应提交到版本控制。
+- `npm run lint`、`npm run build`：检查代码规范、类型与生产构建。
+- `npx playwright install chromium`，然后 `npm run build`、`npm run test:e2e`：针对生产服务运行桌面及移动视口测试，覆盖禁用存储时的登录/注册界面、离线应用外壳恢复、未登录 API 拦截。测试使用本机 3100 端口，需有效格式的 Supabase URL/anon key，但无需真实账户或 AI Key。也可设置 `PLAYWRIGHT_CHANNEL=chrome` 使用已安装的 Chrome。
+
+GitHub Actions 会执行上述检查；浏览器失败时上传 trace 到构建产物。CI 使用占位 Supabase 配置，不访问生产账户，也不调用付费模型。
+
+数据库验证在隔离的 Supabase 测试库应用全部迁移后执行：
+
+```sh
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/access-and-generation.sql
+```
+
+脚本验证跨账户草稿可见性、已发布专题读取、读者无法提升管理员权限或入队、批量查重与失败回滚；测试数据在事务结束时回滚，需要能创建测试 auth.users 的数据库连接。此脚本不属于迁移，不能放入迁移目录执行。
+
+现有浏览器测试不覆盖真实邮件登录、模型生成或生产 RLS。真实“登录→生成→发布→阅读”及数据库并发测试仍需配置隔离服务验证，不能用占位 CI 结果代替。
+
+
+### 推荐阅读与效果记录
+
+按顺序应用 `202612020001_recommendation_events.sql` 后，首页推荐会记录 `impression`（卡片至少一半进入可见区域）、`click`、`engaged`（从推荐点击后 30 分钟内，同一知识点本次可见阅读满 30 秒）、`favorite` 和 `exclude`（操作保存成功）事件。同一用户、批次、知识点、事件类型只保留一条；用户只能读取自己的事件，写入必须满足知识点可读权限。事件不包含正文、邮件或 API Key。
+
+推荐分类使用累计可见阅读时长，达到 30 秒才离开待学习池；原有满 8 秒记浏览的规则不变。30 秒是可调整的初始门槛，不代表掌握程度。历史浏览次数不再单独作为充分阅读依据，已有阅读秒数直接复用，无需回填。
+
+统计采用尽力上报：离线、未安装迁移或网络失败时不会阻塞使用，可能漏报。离线阅读暂不计入这些推荐效果事件。当前先收集信号，不自动调整推荐权重；对比各 reason 的点击、有效阅读和屏蔽比例后再调参。阅读事件关联仅在当前页面会话内保存，刷新后的跨页归因尚未支持。
+
+可在授权数据库连接下检查近期各类信号数量：
+
+```sql
+select reason, event_type, count(*)
+from public.recommendation_events
+where created_at >= now() - interval '30 days'
+group by reason, event_type
+order by reason, event_type;
+```

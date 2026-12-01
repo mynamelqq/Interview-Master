@@ -15,6 +15,7 @@ export async function dispatchGenerationJobs(token: string): Promise<number> {
   await Promise.all(jobs.map(async job => {
     try {
       const config = await resolveModelConfig(db, auth.user.id, job.model_group_id || "env");
+      config.signal = AbortSignal.timeout(240000);
       await runGenerationJob({ token, topicId: job.topic_id, jobId: job.id, title: job.input_title, config, replaceExisting: job.raw_output?.regeneration === true });
     } catch (error) {
       const message = error instanceof Error ? error.message : "模型配置不可用";
