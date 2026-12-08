@@ -206,3 +206,31 @@ test("generation validation preserves the exact model response text", async () =
     if (originalModel === undefined) delete process.env.AI_MODEL; else process.env.AI_MODEL = originalModel;
   }
 });
+
+
+test("appends additional instructions to both outline and section generation", async () => {
+  const originalFetch = globalThis.fetch;
+  const config = { apiKey: "test-key", model: "test-model", baseUrl: "https://example.test/v1" };
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    const messages = JSON.parse(options.body).messages;
+    requests.push(messages);
+    const data = requests.length === 1
+      ? { summary: "摘要", answer_focus: "回答重点", sections: [{ title: "实践", points: ["场景"] }] }
+      : { points: [{ title: "场景", recall_prompt: "如何应用？", content_md: "示例正文" }] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
+  };
+  try {
+    const outline = await generateOutline("Redis", [], config, "  侧重电商项目案例  ");
+    await generateSection("Redis", outline.sections[0], config, "  侧重电商项目案例  ");
+    for (const messages of requests) {
+      assert.match(messages[0].content, /只输出一个 JSON 对象/);
+      assert.ok(messages[0].content.endsWith("附加提示词（在保持 JSON 输出结构要求的前提下应用）：\n侧重电商项目案例"));
+    }
+    requests.length = 0;
+    await generateOutline("Redis", [], config, "   ");
+    assert.doesNotMatch(requests[0][0].content, /附加提示词/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

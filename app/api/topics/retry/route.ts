@@ -58,7 +58,7 @@ export async function POST(request: Request) {
 
   const { data: restarted, error: restartError } = await db.from("topic_generation_jobs").update({
     topic_id: topicId,
-    status: "pending", error_message: null, raw_output: replaceExisting ? { regeneration: true } : null, finished_at: null,
+    status: "pending", error_message: null, raw_output: { additional_prompt: job.raw_output?.additional_prompt || "", ...(replaceExisting ? { regeneration: true } : {}) }, finished_at: null,
     created_at: new Date().toISOString(), model_name: config.model,
     model_group_id: body.groupId === "env" ? null : body.groupId, prompt_version: "v6",
   }).eq("id", job.id).eq("status", "failed").select("id").maybeSingle();

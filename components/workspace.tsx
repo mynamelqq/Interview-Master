@@ -973,11 +973,11 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if (saveError) { setError(saveError.message); return; }
     await load({ force: true }); openTopic(data.id);
   }
-  async function generate(titles: string[]): Promise<{ createdCount: number; skippedTitles: string[]; failedTitles: string[] } | null> {
+  async function generate(titles: string[], additionalPrompt: string): Promise<{ createdCount: number; skippedTitles: string[]; failedTitles: string[] } | null> {
     if (!db || isAdmin !== true) return null;
     setBusy(true); setError("");
     try {
-      const response = await postGenerationRequest(db, "/api/topics/generate", { titles, groupId: selectedModelGroupId });
+      const response = await postGenerationRequest(db, "/api/topics/generate", { titles, additionalPrompt, groupId: selectedModelGroupId });
       const result: { error?: string; created?: { title: string }[]; skipped?: { title: string; reason: string }[]; failed?: { title: string; error: string }[] } = await response.json();
       const created = result.created || [];
       const skipped = result.skipped || [];
@@ -1548,8 +1548,9 @@ function TopicTile({ topic, category, onOpen }: { topic: Topic; category: string
   return <button className="topic-tile" onClick={onOpen}><span className="topic-category">{category}</span><strong>{topic.title}</strong><span className="topic-meta">{new Date(topic.created_at).toLocaleDateString("zh-CN")}</span><span className="tile-arrow">↗</span></button>;
 }
 
-function CreatePanel({ busy, groups, groupsStatus, selectedGroupId, onSelectGroup, onSaveGroup, onGenerate, onManual, onViewTasks }: { busy: boolean; groups: AiModelGroup[]; groupsStatus: "loading" | "loaded" | "error"; selectedGroupId: string; onSelectGroup: (id: string) => void; onSaveGroup: (draft: ModelGroupDraft) => Promise<{ group?: AiModelGroup; error?: string }>; onGenerate: (titles: string[]) => Promise<{ createdCount: number; skippedTitles: string[]; failedTitles: string[] } | null>; onManual: (title: string) => void; onViewTasks: () => void }) {
+function CreatePanel({ busy, groups, groupsStatus, selectedGroupId, onSelectGroup, onSaveGroup, onGenerate, onManual, onViewTasks }: { busy: boolean; groups: AiModelGroup[]; groupsStatus: "loading" | "loaded" | "error"; selectedGroupId: string; onSelectGroup: (id: string) => void; onSaveGroup: (draft: ModelGroupDraft) => Promise<{ group?: AiModelGroup; error?: string }>; onGenerate: (titles: string[], additionalPrompt: string) => Promise<{ createdCount: number; skippedTitles: string[]; failedTitles: string[] } | null>; onManual: (title: string) => void; onViewTasks: () => void }) {
   const [input, setInput] = useState("");
+  const [additionalPrompt, setAdditionalPrompt] = useState("");
   const [fileError, setFileError] = useState("");
   const [readingFile, setReadingFile] = useState(false);
   const [submission, setSubmission] = useState<{ createdCount: number; skippedTitles: string[] } | null>(null);
@@ -1561,7 +1562,7 @@ function CreatePanel({ busy, groups, groupsStatus, selectedGroupId, onSelectGrou
     event.preventDefault();
     if (!canSubmit) return;
     setSubmission(null);
-    const result = await onGenerate(titles);
+    const result = await onGenerate(titles, additionalPrompt.trim());
     if (!result) return;
     setInput(result.failedTitles.join(";"));
     setSubmission({ createdCount: result.createdCount, skippedTitles: result.skippedTitles });
@@ -1582,7 +1583,7 @@ function CreatePanel({ busy, groups, groupsStatus, selectedGroupId, onSelectGrou
     finally { setReadingFile(false); }
   }
 
-  return <section className="create-wrap"><div className="eyebrow">创建知识专题</div><h1 className="hero-title">你想掌握什么？</h1><p className="hero-copy">输入一个或多个专题名称，AI 会自动选择分类并生成内容。多个名称用 ; 分隔，也可以导入 .txt 文件。完成后可在草稿箱检查。</p><ModelGroupPicker groups={groups} selectedId={selectedGroupId} status={groupsStatus} onSelect={onSelectGroup} onSave={onSaveGroup} /><form onSubmit={submit}><label htmlFor="topic-title">专题名称</label><textarea id="topic-title" rows={5} placeholder="例如：Redis 持久化机制;MySQL 索引原理" value={input} disabled={busy} onChange={event => { setInput(event.target.value); setFileError(""); setSubmission(null); }} aria-describedby="topic-input-help" /><p id="topic-input-help" className="create-input-help">用英文 ; 或中文 ； 分隔，每个名称最多 120 字，单次最多 100 个任务。</p><label className="create-file-label" htmlFor="topic-file">导入文本文件（.txt）</label><input id="topic-file" type="file" accept=".txt,text/plain" disabled={busy || readingFile} onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ""; }} />{fileError && <p className="create-input-error" role="alert">{fileError}</p>}{invalidTitle && <p className="create-input-error" role="alert">专题名称不能超过 120 字：{invalidTitle}</p>}{titles.length > 100 && <p className="create-input-error" role="alert">单次最多提交 100 个专题。</p>}<div className="generation-list"><span>生成内容 · {titles.length} 个专题</span><p>自动分类 · 回答重点 · 原理讲解 · 面试追问</p></div><button className="primary-btn create-submit" disabled={!canSubmit}>{busy ? "正在提交任务…" : titles.length > 1 ? `AI 生成 ${titles.length} 个专题` : "AI 生成专题"}</button>{submission && <div className="create-submit-success" role="status">{submission.createdCount > 0 && <><strong>已提交 {submission.createdCount} 个生成任务</strong><button type="button" onClick={onViewTasks}>查看生成任务 →</button></>}{submission.skippedTitles.length > 0 && <p>已跳过同名专题：{submission.skippedTitles.join("、")}</p>}</div>}<button type="button" className="text-btn" disabled={busy || readingFile || titles.length !== 1 || !!invalidTitle} onClick={() => onManual(titles[0])}>先创建空白专题</button></form><p className="fine-print">AI 生成的内容可能有误，阅读时请核对技术细节。</p></section>;
+  return <section className="create-wrap"><div className="eyebrow">创建知识专题</div><h1 className="hero-title">你想掌握什么？</h1><p className="hero-copy">输入一个或多个专题名称，AI 会自动选择分类并生成内容。多个名称用 ; 分隔，也可以导入 .txt 文件。完成后可在草稿箱检查。</p><ModelGroupPicker groups={groups} selectedId={selectedGroupId} status={groupsStatus} onSelect={onSelectGroup} onSave={onSaveGroup} /><form onSubmit={submit}><label htmlFor="topic-title">专题名称</label><textarea id="topic-title" rows={5} placeholder="例如：Redis 持久化机制;MySQL 索引原理" value={input} disabled={busy} onChange={event => { setInput(event.target.value); setFileError(""); setSubmission(null); }} aria-describedby="topic-input-help" /><p id="topic-input-help" className="create-input-help">用英文 ; 或中文 ； 分隔，每个名称最多 120 字，单次最多 100 个任务。</p><label className="create-file-label" htmlFor="topic-file">导入文本文件（.txt）</label><input id="topic-file" type="file" accept=".txt,text/plain" disabled={busy || readingFile} onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ""; }} />{fileError && <p className="create-input-error" role="alert">{fileError}</p>}{invalidTitle && <p className="create-input-error" role="alert">专题名称不能超过 120 字：{invalidTitle}</p>}{titles.length > 100 && <p className="create-input-error" role="alert">单次最多提交 100 个专题。</p>}<label htmlFor="topic-additional-prompt">附加提示词（选填）</label><textarea id="topic-additional-prompt" rows={4} maxLength={4000} placeholder="例如：面向 Java 后端面试，重点讲解实际项目场景，并补充简短示例。" value={additionalPrompt} disabled={busy} onChange={event => { setAdditionalPrompt(event.target.value); setSubmission(null); }} aria-describedby="topic-additional-prompt-help" /><p id="topic-additional-prompt-help" className="create-input-help">会附加到目录和章节的生成提示词中，批量创建时对所有专题生效，最多 4000 字。</p><div className="generation-list"><span>生成内容 · {titles.length} 个专题</span><p>自动分类 · 回答重点 · 原理讲解 · 面试追问</p></div><button className="primary-btn create-submit" disabled={!canSubmit}>{busy ? "正在提交任务…" : titles.length > 1 ? `AI 生成 ${titles.length} 个专题` : "AI 生成专题"}</button>{submission && <div className="create-submit-success" role="status">{submission.createdCount > 0 && <><strong>已提交 {submission.createdCount} 个生成任务</strong><button type="button" onClick={onViewTasks}>查看生成任务 →</button></>}{submission.skippedTitles.length > 0 && <p>已跳过同名专题：{submission.skippedTitles.join("、")}</p>}</div>}<button type="button" className="text-btn" disabled={busy || readingFile || titles.length !== 1 || !!invalidTitle} onClick={() => onManual(titles[0])}>先创建空白专题</button></form><p className="fine-print">AI 生成的内容可能有误，阅读时请核对技术细节。</p></section>;
 }
 
 const ReaderToc = memo(function ReaderToc({ sections, pointsBySection, mastery, tocOpen, active, initialTargetId, onActiveChange, onCloseToc }: {

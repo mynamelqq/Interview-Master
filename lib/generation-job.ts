@@ -5,15 +5,15 @@ import { formatTopicAnswer } from "@/lib/topic-answer";
 import { formatCardContent } from "@/lib/card-content";
 import type { AiModelConfig } from "@/lib/ai-model-groups";
 
-type JobInput = { token: string; topicId: string; jobId: string; title: string; config: AiModelConfig; replaceExisting?: boolean };
+type JobInput = { token: string; topicId: string; jobId: string; title: string; config: AiModelConfig; additionalPrompt?: string; replaceExisting?: boolean };
 
-export async function runGenerationJob({ token, topicId, jobId, title, config, replaceExisting = false }: JobInput) {
+export async function runGenerationJob({ token, topicId, jobId, title, config, additionalPrompt = "", replaceExisting = false }: JobInput) {
   const db = getRequestClient(token);
   const startedAt = new Date().toISOString();
   let outline: Outline | null = null;
   let failureStage = "generation_failed";
   try {
-    const { error: startError } = await db.from("topic_generation_jobs").update({ status: "running", raw_output: { stage: "starting", started_at: startedAt, regeneration: replaceExisting } }).eq("id", jobId);
+    const { error: startError } = await db.from("topic_generation_jobs").update({ status: "running", raw_output: { stage: "starting", started_at: startedAt, additional_prompt: additionalPrompt, regeneration: replaceExisting } }).eq("id", jobId);
     if (startError) throw startError;
     if (!replaceExisting) {
       const { data: existing, error: duplicateError } = await db.from("topics")
@@ -27,14 +27,14 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, r
     const { data: categoryRows, error: categoryError } = await db.from("categories").select("id,name,parent_id").order("sort_order").order("name");
     if (categoryError) throw categoryError;
     const categories = (categoryRows || []) as CategoryOption[];
-    outline = await generateOutline(title, categoryPaths(categories).map(category => category.path), config);
-    const { error: outlineError } = await db.from("topic_generation_jobs").update({ raw_output: { stage: "generating_sections", started_at: startedAt, outline, regeneration: replaceExisting } }).eq("id", jobId);
+    outline = await generateOutline(title, categoryPaths(categories).map(category => category.path), config, additionalPrompt);
+    const { error: outlineError } = await db.from("topic_generation_jobs").update({ raw_output: { stage: "generating_sections", started_at: startedAt, outline, additional_prompt: additionalPrompt, regeneration: replaceExisting } }).eq("id", jobId);
     if (outlineError) throw outlineError;
 
     const sectionRows = [];
     for (const section of outline.sections) {
-      sectionRows.push({ section, points: await generateSection(title, section, config) });
-      const { error: progressError } = await db.from("topic_generation_jobs").update({ raw_output: { stage: "generating_sections", started_at: startedAt, outline, completed_sections: sectionRows.length, total_sections: outline.sections.length, regeneration: replaceExisting } }).eq("id", jobId);
+      sectionRows.push({ section, points: await generateSection(title, section, config, additionalPrompt) });
+      const { error: progressError } = await db.from("topic_generation_jobs").update({ raw_output: { stage: "generating_sections", started_at: startedAt, outline, completed_sections: sectionRows.length, total_sections: outline.sections.length, additional_prompt: additionalPrompt, regeneration: replaceExisting } }).eq("id", jobId);
       if (progressError) throw progressError;
     }
 
@@ -81,7 +81,7 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, r
         throw new Error("已有同名专题，已跳过发布");
       }
     }
-    const { error: finishError } = await db.from("topic_generation_jobs").update({ status: "completed", raw_output: { stage: "completed", outline, regeneration: replaceExisting }, finished_at: new Date().toISOString() }).eq("id", jobId);
+    const { error: finishError } = await db.from("topic_generation_jobs").update({ status: "completed", raw_output: { stage: "completed", outline, additional_prompt: additionalPrompt, regeneration: replaceExisting }, finished_at: new Date().toISOString() }).eq("id", jobId);
     if (finishError) throw finishError;
     if (!replaceExisting) {
       const { error: publishError } = await db.from("topics")
@@ -101,9 +101,9 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, r
     await db.from("topic_generation_jobs").update({
       status: "failed",
       error_message: message,
-      raw_output: error instanceof AiOutputError ? { stage: error.stage, outline, model_output: error.rawOutput, regeneration: replaceExisting }
-        : error instanceof AiRequestError ? { stage: error.stage, outline, http_status: error.status, request_id: error.requestId, regeneration: replaceExisting }
-        : { stage: failureStage, outline, regeneration: replaceExisting },
+      raw_output: error instanceof AiOutputError ? { stage: error.stage, outline, model_output: error.rawOutput, additional_prompt: additionalPrompt, regeneration: replaceExisting }
+        : error instanceof AiRequestError ? { stage: error.stage, outline, http_status: error.status, request_id: error.requestId, additional_prompt: additionalPrompt, regeneration: replaceExisting }
+        : { stage: failureStage, outline, additional_prompt: additionalPrompt, regeneration: replaceExisting },
       finished_at: new Date().toISOString(),
     }).eq("id", jobId);
   }
