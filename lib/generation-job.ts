@@ -13,8 +13,9 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, a
   let outline: Outline | null = null;
   let failureStage = "generation_failed";
   try {
-    const { error: startError } = await db.from("topic_generation_jobs").update({ status: "running", raw_output: { stage: "starting", started_at: startedAt, additional_prompt: additionalPrompt, regeneration: replaceExisting } }).eq("id", jobId);
+    const { data: started, error: startError } = await db.from("topic_generation_jobs").update({ raw_output: { stage: "starting", started_at: startedAt, additional_prompt: additionalPrompt, regeneration: replaceExisting } }).eq("id", jobId).eq("status", "running").select("id").maybeSingle();
     if (startError) throw startError;
+    if (!started) return;
     if (!replaceExisting) {
       const { data: existing, error: duplicateError } = await db.from("topics")
         .select("id").neq("id", topicId).neq("status", "archived").neq("generation_status", "failed").eq("title", title).limit(1);
@@ -39,55 +40,27 @@ export async function runGenerationJob({ token, topicId, jobId, title, config, a
     }
 
     config.signal?.throwIfAborted();
-    const categoryId = matchCategoryId(outline.category, categories);
-    if (replaceExisting) {
-      const answerFocus = outline.answer_focus;
-      const { error: replaceError } = await db.rpc("replace_published_topic_content", {
-        p_topic_id: topicId,
-        p_summary: outline.summary,
-        p_category_id: categoryId,
-        p_sections: sectionRows.map(({ section, points }, index) => ({
-          title: section.title,
-          content_md: index === 0 ? formatTopicAnswer(answerFocus) : null,
-          points: points.map(point => ({
-            title: point.title,
-            content_md: formatCardContent(point.recall_prompt, point.content_md),
-            example_md: point.example_md,
-            key_takeaways: point.key_takeaways,
-            common_mistakes: point.common_mistakes,
-            interview_questions: point.interview_questions,
-          })),
+    const answerFocus = outline.answer_focus;
+    const { error: saveError } = await db.rpc("finish_topic_generation", {
+      p_job_id: jobId,
+      p_topic_id: topicId,
+      p_summary: outline.summary,
+      p_category_id: matchCategoryId(outline.category, categories),
+      p_sections: sectionRows.map(({ section, points }, index) => ({
+        title: section.title,
+        content_md: index === 0 ? formatTopicAnswer(answerFocus) : null,
+        points: points.map(point => ({
+          title: point.title,
+          content_md: formatCardContent(point.recall_prompt, point.content_md),
+          example_md: point.example_md,
+          key_takeaways: point.key_takeaways,
+          common_mistakes: point.common_mistakes,
+          interview_questions: point.interview_questions,
         })),
-      });
-      if (replaceError) throw replaceError;
-    } else {
-      let order = 0;
-      for (const { section, points } of sectionRows) {
-        const content = order === 0 ? formatTopicAnswer(outline.answer_focus) : null;
-        const { data: parent, error: parentError } = await db.from("knowledge_points").insert({ topic_id: topicId, title: section.title, sort_order: order++, point_type: "section", content_md: content, verification_status: "ai_draft" }).select("id").single();
-        if (parentError || !parent) throw parentError || new Error("保存章节失败");
-        const { error: pointError } = await db.from("knowledge_points").insert(points.map((point, index) => ({ topic_id: topicId, parent_id: parent.id, title: point.title, sort_order: index, point_type: "point", content_md: formatCardContent(point.recall_prompt, point.content_md), example_md: point.example_md, key_takeaways: point.key_takeaways, common_mistakes: point.common_mistakes, interview_questions: point.interview_questions, verification_status: "ai_draft" })));
-        if (pointError) throw pointError;
-      }
-      const { error: topicError } = await db.from("topics").update({ summary: outline.summary, category_id: categoryId, generation_status: "completed" }).eq("id", topicId);
-      if (topicError) throw topicError;
-    }
-    if (!replaceExisting) {
-      const { data: existing, error: duplicateCheckError } = await db.from("topics")
-        .select("id").neq("id", topicId).neq("status", "archived").neq("generation_status", "failed").eq("title", title).limit(1);
-      if (duplicateCheckError) throw duplicateCheckError;
-      if (existing?.length) {
-        failureStage = "duplicate_title";
-        throw new Error("已有同名专题，已跳过发布");
-      }
-    }
-    const { error: finishError } = await db.from("topic_generation_jobs").update({ status: "completed", raw_output: { stage: "completed", outline, additional_prompt: additionalPrompt, regeneration: replaceExisting }, finished_at: new Date().toISOString() }).eq("id", jobId);
-    if (finishError) throw finishError;
-    if (!replaceExisting) {
-      const { error: publishError } = await db.from("topics")
-        .update({ status: "published" }).eq("id", topicId).eq("status", "draft").eq("generation_status", "completed");
-      if (publishError) console.error("专题已生成，但自动发布失败", publishError);
-    }
+      })),
+      p_job_output: { stage: "completed", started_at: startedAt, outline, additional_prompt: additionalPrompt, regeneration: replaceExisting },
+    });
+    if (saveError) throw saveError;
   } catch (error) {
     const errorLike = error !== null && typeof error === "object" ? error as { message?: unknown; details?: unknown } : null;
     const message = error instanceof Error && error.message.trim()

@@ -4,6 +4,7 @@ export type Topic = {
   summary: string | null; difficulty: number; importance: number;
   status: "draft" | "published" | "archived";
   generation_status: "pending" | "running" | "completed" | "failed";
+  revision_of?: string | null;
   created_at: string;
 };
 export type KnowledgePoint = {
@@ -17,7 +18,7 @@ export type KnowledgePoint = {
 export type GenerationJob = {
   id: string; topic_id: string | null; input_title: string;
   status: "pending" | "running" | "completed" | "failed";
-  raw_output: { stage?: string; started_at?: string; completed_sections?: number; total_sections?: number; http_status?: number; regeneration?: boolean } | null;
+  raw_output: { stage?: string; started_at?: string; completed_sections?: number; total_sections?: number; http_status?: number; regeneration?: boolean; draft_id?: string } | null;
   error_message: string | null;
   created_at: string; finished_at: string | null;
 };
