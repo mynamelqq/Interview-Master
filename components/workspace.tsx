@@ -41,7 +41,7 @@ import { SidebarAccountMenu } from "@/components/sidebar-account-menu";
 import { FeedbackCenter, PointFeedbackForm } from "@/components/point-feedback";
 import { getOfflineTopic, listOfflineTopicIds, listOfflineTopics, removeOfflineTopic, saveOfflineTopic, type OfflineTopic } from "@/lib/offline-topics";
 import { clearLibraryCache, isLibraryCacheFresh, readLibraryCache, readLibraryCacheSync, readLibraryScope, saveLibraryScope, writeLibraryCache, type LibraryCacheEntry, type TopicInsight } from "@/lib/library-cache";
-import { canRenderLibraryWithoutInsights, DEFAULT_LIBRARY_PREFERENCES, isLibrarySort, LIBRARY_SORT_OPTIONS, readLibraryPreferences, saveLibraryPreferences, sortLibraryTopics, type LibraryPreferences } from "@/lib/library-topics";
+import { canRenderLibraryWithoutInsights, DEFAULT_LIBRARY_PREFERENCES, isLibrarySort, LIBRARY_SORT_OPTIONS, pickRandomTopic, readLibraryPreferences, resolveReaderRandomPool, saveLibraryPreferences, sortLibraryTopics, type LibraryPreferences } from "@/lib/library-topics";
 import { normalizeDisplayName, userDisplayName } from "@/lib/user-profile";
 import { NotificationBell, NotificationDrawer, NotificationPublisher, useNotifications } from "@/components/notifications";
 import { PointVisuals } from "@/components/point-visuals";
@@ -98,11 +98,6 @@ async function postGenerationRequest(client: SupabaseClient, path: string, body:
   return response;
 }
 
-function chooseRandomTopic(topics: Topic[], previousId: string | null): Topic | null {
-  const choices = topics.filter(topic => topics.length === 1 || topic.id !== previousId);
-  return choices.length ? choices[Math.floor(Math.random() * choices.length)] : null;
-}
-
 export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -120,6 +115,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const [readerReturnView, setReaderReturnView] = useState<"library" | "favorites" | "drafts">("library");
   const [topics, setTopics] = useState<Topic[]>([]);
   const [readerTopicIds, setReaderTopicIds] = useState<string[] | null>(null);
+  const [readerScopeOnly, setReaderScopeOnly] = useState(!!initialTopicId);
+  const [randomTopicLoading, setRandomTopicLoading] = useState(false);
   const initialReaderScopeActive = useRef(!!initialTopicId);
   const initialReaderScopeIds = useRef<string[] | null>(null);
   const librarySnapshotRestored = useRef(false);
@@ -180,7 +177,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const [mode, setMode] = useState<"read" | "cards">("read");
   const [lastTopicId, setLastTopicId] = useState<string | null>(null);
   const [lastPointId, setLastPointId] = useState<string | null>(null);
-  const [lastRandomTopicId, setLastRandomTopicId] = useState<string | null>(null);
+  const [recentRandomTopicIds, setRecentRandomTopicIds] = useState<string[]>([]);
   const shortcutHandled = useRef(false);
   const pendingReadTargetId = useRef<string | null>(null);
   const activityRef = useRef(pointActivity);
@@ -196,6 +193,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       const scope = readLibraryScope(entry.userId);
       setReaderTopicIds(scope.length ? [...new Set([...scope, initialTopicId])] : null);
       initialReaderScopeActive.current = false;
+      setReaderScopeOnly(false);
     }
     if (entry.insightsReady) {
       setTopicInsights(entry.insights);
@@ -368,6 +366,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         hasCachedInsightsRef.current = false;
         initialReaderScopeActive.current = !!initialTopicId;
         initialReaderScopeIds.current = null;
+        setReaderScopeOnly(!!initialTopicId);
         setReaderTopicIds(null);
         setTopics([]);
         setCategories([]);
@@ -812,27 +811,74 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const categoryPathById = new Map(categoryPaths(categories).map(category => [category.id, category.path]));
   const categoryName = (id: string | null) => id ? categoryPathById.get(id) || offlineTopics.find(item => item.topic.category_id === id)?.categoryName || "未分类" : "未分类";
 
-  function openTopic(id: string, pointId?: string, chapterId?: string) {
+  const readerRandomInfo = useMemo(
+    () => resolveReaderRandomPool(publishedTopics, readerTopicIds, selectedId),
+    [publishedTopics, readerTopicIds, selectedId],
+  );
+  const hasOtherRandomTopic = readerRandomInfo.pool.some(topic => topic.id !== selectedId);
+  const canRandomNextTopic = hasOtherRandomTopic || (!offline && readerScopeOnly);
+
+  function openTopic(id: string, pointId?: string, chapterId?: string, options?: { preserveFocus?: boolean; keepScope?: boolean }) {
     if (view !== "reader" && view !== "library") setReaderTopicIds(null);
     setReaderReturnView(view === "favorites" ? "favorites" : topics.find(topic => topic.id === id)?.status === "draft" ? "drafts" : "library");
     pendingReadTargetId.current = chapterId ? `section-${chapterId}` : pointId ? `point-${pointId}` : null;
     selectedIdRef.current = id;
     setSelectedId(id); setView("reader"); setMode("read");
-    setFocus(false);
+    if (!options?.preserveFocus) setFocus(false);
     setReadingNavOpen(false);
     setPoints([]); setPointsLoad({ topicId: id, status: "loading" }); setMastery({}); setReviewProgress({}); setReviewsReady(false); setNotes({});
     activePointIdRef.current = pointId ? `point-${pointId}` : null;
     setFocusInitialPointId(pointId || null);
     setTocOpen(false); setMobileNavOpen(false);
+    if (!pointId && !chapterId) window.scrollTo({ top: 0, behavior: "instant" });
     if (user) { localStorageSafe.setItem(`im:last-topic:${user.id}`, id); localStorageSafe.setItem(`im:last-topic-at:${user.id}`, new Date().toISOString()); setLastTopicId(id); setLastPointId(localStorageSafe.getItem(`im:last-point:${user.id}:${id}`)); }
+    const nextSearch = options?.keepScope && window.location.search.includes("scope=") ? window.location.search : "";
     window.history.replaceState({ ...window.history.state, workspaceView: view }, "");
-    window.history.pushState({}, "", `/knowledge/${id}`);
+    window.history.pushState({}, "", `/knowledge/${id}${nextSearch}`);
   }
   function openRandomTopic() {
-    const topic = chooseRandomTopic(publishedTopics, lastRandomTopicId);
+    const { topic, nextRecentIds } = pickRandomTopic(publishedTopics, recentRandomTopicIds);
     if (!topic) return;
-    setLastRandomTopicId(topic.id);
+    setRecentRandomTopicIds(nextRecentIds);
     openTopic(topic.id);
+  }
+  async function openRandomReaderTopic(preserveFocus = false) {
+    if (randomTopicLoading) return;
+    let poolInfo = resolveReaderRandomPool(publishedTopics, readerTopicIds, selectedId);
+    let hasOther = poolInfo.pool.some(topic => topic.id !== selectedId);
+    if (!hasOther && !offline && initialReaderScopeActive.current && db) {
+      setRandomTopicLoading(true);
+      setError("");
+      try {
+        initialReaderScopeActive.current = false;
+        setReaderScopeOnly(false);
+        const { data, error: loadError } = await db
+          .from("topics")
+          .select("id,user_id,category_id,title,summary,difficulty,importance,status,generation_status,created_at,revision_of")
+          .order("created_at", { ascending: false });
+        if (loadError) {
+          setError(`加载专题列表失败：${loadError.message}`);
+          return;
+        }
+        const loadedTopics = (data as Topic[]) || [];
+        setTopics(loadedTopics);
+        setReaderTopicIds(null);
+        hasCachedTopicsRef.current = true;
+        cacheSavedAtRef.current = Date.now();
+        setTopicsLoad("loaded");
+        const loadedPublished = loadedTopics.filter(topic => topic.status === "published");
+        poolInfo = { pool: loadedPublished, usedScope: false };
+        hasOther = poolInfo.pool.some(topic => topic.id !== selectedId);
+      } finally {
+        setRandomTopicLoading(false);
+      }
+    }
+    if (!hasOther) return;
+    if (!poolInfo.usedScope && readerTopicIds) setReaderTopicIds(null);
+    const { topic, nextRecentIds } = pickRandomTopic(poolInfo.pool, recentRandomTopicIds, Math.random, selectedId);
+    if (!topic) return;
+    setRecentRandomTopicIds(nextRecentIds);
+    openTopic(topic.id, undefined, undefined, { preserveFocus, keepScope: poolInfo.usedScope });
   }
   async function toggleOfflineTopic() {
     if (!user || !selected || selected.status !== "published" || pointsLoad.status !== "loaded") return;
@@ -926,7 +972,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setView(next); setError(""); setFocus(false); setMobileNavOpen(false);
     setReadingNavOpen(false);
     window.history.pushState({ workspaceView: next }, "", "/");
-    if (initialReaderScopeActive.current) { initialReaderScopeActive.current = false; setReaderTopicIds(null); void loadAllTopics(); }
+    if (initialReaderScopeActive.current) { initialReaderScopeActive.current = false; setReaderScopeOnly(false); setReaderTopicIds(null); void loadAllTopics(); }
   }
   const refreshLibrary = useCallback(async () => {
     if (!db || !currentUserId || offline) return;
@@ -934,6 +980,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     setError("");
     try {
       initialReaderScopeActive.current = false;
+      setReaderScopeOnly(false);
       setReaderTopicIds(null);
       await Promise.all([load({ force: true }), loadInsights({ force: true })]);
     } finally {
@@ -950,7 +997,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   useEffect(() => {
     if (view === "reader" || !currentUserId || !initialReaderScopeActive.current) return;
     initialReaderScopeActive.current = false;
-    queueMicrotask(() => { setReaderTopicIds(null); void loadAllTopics(); });
+    queueMicrotask(() => { setReaderScopeOnly(false); setReaderTopicIds(null); void loadAllTopics(); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, currentUserId]);
   function changeReaderPreferences(next: ReaderPreferences) {
@@ -1145,6 +1192,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     }
     if (publishedId !== selected.id) {
       initialReaderScopeActive.current = false;
+      setReaderScopeOnly(false);
       setReaderTopicIds(null);
       openTopic(publishedId);
       await load({ force: true });
@@ -1294,9 +1342,9 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       {view === "notifications" && isAdmin && <NotificationPublisher userId={user.id} />}
       {view === "drafts" && isAdmin && <DraftPanel topics={draftTopics} insights={topicInsights} insightsStatus={insightsStatus} topicsStatus={topicsLoad} categoryName={categoryName} onOpen={openTopic} onCreate={() => navigate("create")} onDelete={topic => void deleteDraft(topic)} />}
       {view === "create" && isAdmin && <CreatePanel busy={busy} groups={modelGroups} groupsStatus={modelGroupsStatus} selectedGroupId={selectedModelGroupId} onSelectGroup={selectModelGroup} onSaveGroup={saveModelGroup} onGenerate={generate} onManual={createManual} onViewTasks={() => setTaskDrawerOpen(true)} />}
-      {view === "reader" && focus && selected && mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded" && <FocusReader topic={selected} category={categoryName(selected.category_id)} sections={sections} points={points} visuals={visuals} notes={notes} userId={user.id} initialPointId={focusInitialPointId} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} savedOffline={savedOfflineIds.includes(selected.id)} onToggleOffline={() => void toggleOfflineTopic()} onOpenMenu={() => setMobileNavOpen(true)} backLabel={effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"} onBack={() => navigate(effectiveReaderReturnView)} canGenerateAnswers={isAdmin === true && !offline} canManageVisuals={isAdmin === true && !offline} onGenerateAnswer={generateFollowupAnswer} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setFocus(false); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); }} />}
+      {view === "reader" && focus && selected && mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded" && <FocusReader topic={selected} category={categoryName(selected.category_id)} sections={sections} points={points} visuals={visuals} notes={notes} userId={user.id} initialPointId={focusInitialPointId} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} savedOffline={savedOfflineIds.includes(selected.id)} onToggleOffline={() => void toggleOfflineTopic()} onRandomTopic={selected.status === "published" ? () => void openRandomReaderTopic(true) : undefined} canRandomTopic={canRandomNextTopic} randomLoading={randomTopicLoading} onOpenMenu={() => setMobileNavOpen(true)} backLabel={effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"} onBack={() => navigate(effectiveReaderReturnView)} canGenerateAnswers={isAdmin === true && !offline} canManageVisuals={isAdmin === true && !offline} onGenerateAnswer={generateFollowupAnswer} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setFocus(false); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); }} />}
       {view === "reader" && focus && selected && pointsLoad.status !== "loaded" && (pointsLoad.status === "error" ? <div className="reader-load-error">专题内容加载失败。<button className="text-btn" onClick={() => setFocus(false)}>返回专题页</button></div> : <ReaderLoading full />)}
-      {view === "reader" && !focus && <section className={`reader reader-mode-${mode} ${focus ? "reader-focus" : ""} ${mobileTopicsOpen ? "reader-mobile-topics-open" : ""}`}><aside className="reader-left"><button className="back-link" onClick={() => navigate(effectiveReaderReturnView)}>← 返回{effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"}</button><h3>{readerTopicIds ? "专题列表" : "切换专题"}</h3>{(selected?.status === "draft" ? draftTopics : readerTopicIds ? readerTopicIds.map(id => publishedTopics.find(topic => topic.id === id)).filter((topic): topic is Topic => !!topic) : publishedTopics).map(topic => <button key={topic.id} className={`reader-topic ${topic.id === selectedId ? "selected" : ""}`} title={topic.title} onClick={() => { openTopic(topic.id); setMobileTopicsOpen(false); }}><span>{topic.title}</span></button>)}</aside><div className="reader-body">{selected ? <><div className="reader-toolbar"><TopicCategoryEditor key={selected.id} categoryId={selected.category_id} categories={categories} canEdit={isAdmin === true && !offline && selected.user_id === user.id} onSave={updateTopicCategory} /><div className="reader-toolbar-actions"><button className="reader-nav-toggle" onClick={() => setReadingNavOpen(value => !value)} aria-expanded={readingNavOpen}>{readingNavOpen ? "隐藏导航" : "显示导航"}</button><button disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded"} onClick={() => { const currentActive = activePointIdRef.current; setFocusInitialPointId(currentActive?.startsWith("point-") ? currentActive.slice(6) : null); setMode("read"); setFocus(true); }}>专注阅读</button><button className="topics-mobile-toggle" onClick={() => setMobileTopicsOpen(value => !value)} aria-expanded={mobileTopicsOpen}>切换专题</button><button className="toc-mobile-toggle" onClick={() => setTocOpen(value => !value)} aria-expanded={tocOpen}>当前专题目录</button><button className="reader-top-toggle" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button></div></div><div className="reader-heading"><h1>{selected.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} /><p>{selected.summary || "开始整理这份专题，为知识点添加自己的理解。"}</p><div className="reader-actions"><button className={mode === "read" ? "tab active" : "tab"} onClick={() => setMode("read")}>专题阅读</button><button className={mode === "cards" ? "tab active" : "tab"} disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded" || cards.length === 0 || !reviewsReady} onClick={() => { setMode("cards"); window.scrollTo({ top: 0, behavior: "instant" }); }}>知识点复习</button>{isAdmin && <button className="visual-reader-btn" onClick={() => router.push("/visuals?topic=" + selected.id)}>视觉增强</button>}{isAdmin && selected.status === "published" && <button className="regenerate-reader-btn" disabled={regeneratingTopicId === selected.id || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void regeneratePublishedTopic(selected)}>{regeneratingTopicId === selected.id ? "提交中…" : "重新生成"}</button>}{isAdmin && !offline && selected.status === "published" && <button className="delete-reader-btn" disabled={!!deletingTopicId} onClick={() => void deletePublishedTopic(selected)}>{deletingTopicId === selected.id ? "删除中…" : "删除专题"}</button>}{isAdmin && selected.status === "draft" && <button className="publish-btn" onClick={publish}>{selected.revision_of ? "发布修订" : "发布到知识库"}</button>}{isAdmin && selected.status === "draft" && <button className="delete-reader-btn" disabled={jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void deleteDraft(selected)}>删除草稿</button>}</div></div>{mode === "read" ? <div className="article">{pointsLoad.topicId !== selectedId || pointsLoad.status === "loading" ? <ReaderLoading /> : pointsLoad.status === "error" ? <div className="reader-load-error">知识点加载失败，请稍后重试或重新打开专题。</div> : sections.length ? sections.map((section, sectionIndex) => <section key={section.id} id={`section-${section.id}`}><span className="chapter-kicker">章节 {String(sectionIndex + 1).padStart(2, "0")}</span><h2>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <PointBlock key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} isFavorite={!!pointActivity[point.id]?.is_favorite} excludedUntil={pointActivity[point.id]?.excluded_until || null} canEdit={isAdmin === true} userId={user.id} offline={offline} mastery={mastery[point.id] || 0} onSave={updatePoint} onVerify={verifyPoint} onControl={setPointControl} onGenerateAnswer={generateFollowupAnswer} />)}<ChapterNote section={section} note={notes[section.id] || ""} onSave={saveNote} /></section>) : ((!jobsLoaded && (selected.generation_status === "pending" || selected.generation_status === "running")) || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))) ? <div className="reader-waiting" role="status"><span className="reader-waiting-dot" />正在生成专题内容，完成后会自动显示在这里。</div> : <div className="empty">这个专题还没有知识点。可以先创建内容，生成任务完成后也会自动显示在这里。</div>}</div> : !reviewsReady ? <ReaderLoading /> : <CardReview topic={selected} category={categoryName(selected.category_id)} sections={sections} points={cards} notes={notes} progress={reviewProgress} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} onSaveNote={saveNote} onRate={rateCard} onUndo={undoCardRating} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setMode("read"); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); else window.scrollTo({ top: 0, behavior: "instant" }); }} />}</> : topicsLoad === "loading" ? <ReaderLoading full /> : topicsLoad === "error" ? <div className="reader-load-error">专题加载失败，请稍后重试。</div> : <div className="empty">找不到这个专题，或你没有访问权限。</div>}</div><ReaderToc key={selectedId || "none"} sections={sections} pointsBySection={pointsBySection} mastery={mastery} tocOpen={tocOpen} active={mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded"} initialTargetId={activePointIdRef.current} onActiveChange={handleTocActiveChange} onCloseToc={handleCloseToc} /></section>}
+      {view === "reader" && !focus && <section className={`reader reader-mode-${mode} ${focus ? "reader-focus" : ""} ${mobileTopicsOpen ? "reader-mobile-topics-open" : ""}`}><aside className="reader-left"><button className="back-link" onClick={() => navigate(effectiveReaderReturnView)}>← 返回{effectiveReaderReturnView === "favorites" ? "我的收藏" : effectiveReaderReturnView === "drafts" ? "草稿箱" : "知识库"}</button><h3>{readerTopicIds ? "专题列表" : "切换专题"}</h3>{(selected?.status === "draft" ? draftTopics : readerTopicIds ? readerTopicIds.map(id => publishedTopics.find(topic => topic.id === id)).filter((topic): topic is Topic => !!topic) : publishedTopics).map(topic => <button key={topic.id} className={`reader-topic ${topic.id === selectedId ? "selected" : ""}`} title={topic.title} onClick={() => { openTopic(topic.id, undefined, undefined, { keepScope: !!readerTopicIds }); setMobileTopicsOpen(false); }}><span>{topic.title}</span></button>)}</aside><div className="reader-body">{selected ? <><div className="reader-toolbar"><TopicCategoryEditor key={selected.id} categoryId={selected.category_id} categories={categories} canEdit={isAdmin === true && !offline && selected.user_id === user.id} onSave={updateTopicCategory} /><div className="reader-toolbar-actions"><button className="reader-nav-toggle" onClick={() => setReadingNavOpen(value => !value)} aria-expanded={readingNavOpen}>{readingNavOpen ? "隐藏导航" : "显示导航"}</button><button disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded"} onClick={() => { const currentActive = activePointIdRef.current; setFocusInitialPointId(currentActive?.startsWith("point-") ? currentActive.slice(6) : null); setMode("read"); setFocus(true); }}>专注阅读</button>{selected.status === "published" && <button type="button" className="reader-random-btn" disabled={randomTopicLoading || !canRandomNextTopic} title={canRandomNextTopic ? (readerRandomInfo.usedScope ? `从当前筛选的 ${readerRandomInfo.pool.length} 个专题中随机阅读下一篇` : "从知识库随机阅读另一篇专题") : "当前没有其他已发布专题可随机切换"} onClick={() => void openRandomReaderTopic(false)}>{randomTopicLoading ? "挑选中…" : "随机阅读"}</button>}<button className="topics-mobile-toggle" onClick={() => setMobileTopicsOpen(value => !value)} aria-expanded={mobileTopicsOpen}>切换专题</button><button className="toc-mobile-toggle" onClick={() => setTocOpen(value => !value)} aria-expanded={tocOpen}>当前专题目录</button><button className="reader-top-toggle" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button></div></div><div className="reader-heading"><h1>{selected.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} /><p>{selected.summary || "开始整理这份专题，为知识点添加自己的理解。"}</p><div className="reader-actions"><button className={mode === "read" ? "tab active" : "tab"} onClick={() => setMode("read")}>专题阅读</button><button className={mode === "cards" ? "tab active" : "tab"} disabled={pointsLoad.topicId !== selectedId || pointsLoad.status !== "loaded" || cards.length === 0 || !reviewsReady} onClick={() => { setMode("cards"); window.scrollTo({ top: 0, behavior: "instant" }); }}>知识点复习</button>{isAdmin && <button className="visual-reader-btn" onClick={() => router.push("/visuals?topic=" + selected.id)}>视觉增强</button>}{isAdmin && selected.status === "published" && <button className="regenerate-reader-btn" disabled={regeneratingTopicId === selected.id || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void regeneratePublishedTopic(selected)}>{regeneratingTopicId === selected.id ? "提交中…" : "重新生成"}</button>}{isAdmin && !offline && selected.status === "published" && <button className="delete-reader-btn" disabled={!!deletingTopicId} onClick={() => void deletePublishedTopic(selected)}>{deletingTopicId === selected.id ? "删除中…" : "删除专题"}</button>}{isAdmin && selected.status === "draft" && <button className="publish-btn" onClick={publish}>{selected.revision_of ? "发布修订" : "发布到知识库"}</button>}{isAdmin && selected.status === "draft" && <button className="delete-reader-btn" disabled={jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))} onClick={() => void deleteDraft(selected)}>删除草稿</button>}</div></div>{mode === "read" ? <div className="article">{pointsLoad.topicId !== selectedId || pointsLoad.status === "loading" ? <ReaderLoading /> : pointsLoad.status === "error" ? <div className="reader-load-error">知识点加载失败，请稍后重试或重新打开专题。</div> : sections.length ? <>{sections.map((section, sectionIndex) => <section key={section.id} id={`section-${section.id}`}><span className="chapter-kicker">章节 {String(sectionIndex + 1).padStart(2, "0")}</span><h2>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <PointBlock key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} isFavorite={!!pointActivity[point.id]?.is_favorite} excludedUntil={pointActivity[point.id]?.excluded_until || null} canEdit={isAdmin === true} userId={user.id} offline={offline} mastery={mastery[point.id] || 0} onSave={updatePoint} onVerify={verifyPoint} onControl={setPointControl} onGenerateAnswer={generateFollowupAnswer} />)}<ChapterNote section={section} note={notes[section.id] || ""} onSave={saveNote} /></section>)}{selected.status === "published" && <div className="reader-end-bar"><div className="reader-end-copy"><strong>本篇已读完</strong><span>{readerRandomInfo.usedScope ? `继续从当前列表（${readerRandomInfo.pool.length} 篇）随机挑一篇` : "不用退回知识库，直接随机阅读下一篇"}</span></div><div className="reader-end-actions"><button type="button" className="reader-end-random" disabled={randomTopicLoading || !canRandomNextTopic} onClick={() => void openRandomReaderTopic(false)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1" fill="currentColor" stroke="none"/></svg>{randomTopicLoading ? "正在随机挑选…" : "随机阅读下一篇"}</button><button type="button" className="reader-end-back" onClick={() => navigate(effectiveReaderReturnView)}>返回{effectiveReaderReturnView === "favorites" ? "我的收藏" : "知识库"}</button></div></div>}</> : ((!jobsLoaded && (selected.generation_status === "pending" || selected.generation_status === "running")) || jobs.some(job => job.topic_id === selected.id && (job.status === "pending" || job.status === "running"))) ? <div className="reader-waiting" role="status"><span className="reader-waiting-dot" />正在生成专题内容，完成后会自动显示在这里。</div> : <div className="empty">这个专题还没有知识点。可以先创建内容，生成任务完成后也会自动显示在这里。</div>}</div> : !reviewsReady ? <ReaderLoading /> : <CardReview topic={selected} category={categoryName(selected.category_id)} sections={sections} points={cards} notes={notes} progress={reviewProgress} preferences={readerPreferences} onPreferencesChange={changeReaderPreferences} onSaveNote={saveNote} onRate={rateCard} onUndo={undoCardRating} onExit={pointId => { if (pointId) activePointIdRef.current = `point-${pointId}`; setMode("read"); if (pointId) requestAnimationFrame(() => document.getElementById(`point-${pointId}`)?.scrollIntoView({ behavior: "instant", block: "start" })); else window.scrollTo({ top: 0, behavior: "instant" }); }} />}</> : topicsLoad === "loading" ? <ReaderLoading full /> : topicsLoad === "error" ? <div className="reader-load-error">专题加载失败，请稍后重试。</div> : <div className="empty">找不到这个专题，或你没有访问权限。</div>}</div><ReaderToc key={selectedId || "none"} sections={sections} pointsBySection={pointsBySection} mastery={mastery} tocOpen={tocOpen} active={mode === "read" && pointsLoad.topicId === selectedId && pointsLoad.status === "loaded"} initialTargetId={activePointIdRef.current} onActiveChange={handleTocActiveChange} onCloseToc={handleCloseToc} /></section>}
       {view === "reader" && mode === "read" && pointsLoad.status === "loaded" && !offline && <ReadingActivityTracker key={`${selectedId}:${focus}`} onViewed={onPointViewed} onEngaged={onPointEngaged} />}
     </main><nav className="mobile-nav" aria-label="手机导航"><button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}><span aria-hidden="true">⌂</span>首页</button><button className={view === "library" ? "active" : ""} onClick={() => navigate("library")}><span aria-hidden="true">▤</span>知识库</button><button className={view === "browse" ? "active" : ""} onClick={() => navigate("browse")}><span aria-hidden="true">▧</span>卡片</button><button className={view === "profile" ? "active" : ""} onClick={() => navigate("profile")}><span aria-hidden="true">◉</span>我的</button></nav>
     {isAdmin && taskDrawerOpen && <TaskDrawer jobs={jobs} modelGroups={modelGroups} modelGroupsStatus={modelGroupsStatus} selectedModelGroupId={selectedModelGroupId} onSelectModelGroup={selectModelGroup} onClose={() => setTaskDrawerOpen(false)} onOpen={id => {
@@ -1451,7 +1499,17 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
     saveLibraryPreferences(userId, next, localStorageSafe);
   }
   const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const [lastRandomTopicId, setLastRandomTopicId] = useState<string | null>(null);
+  const [recentRandomTopicIds, setRecentRandomTopicIds] = useState<string[]>([]);
+  const [randomSeed, setRandomSeed] = useState(0);
+  useEffect(() => {
+    queueMicrotask(() => setRandomSeed(Math.floor(Math.random() * 0x7fffffff) + 1));
+  }, []);
+  function reshuffleTopics() {
+    setRandomSeed(current => {
+      const next = Math.floor(Math.random() * 0x7fffffff) + 1;
+      return next === current ? current + 1 : next;
+    });
+  }
   const [visibleCount, setVisibleCount] = useState(LIBRARY_BATCH_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const searchTerm = query.trim().toLocaleLowerCase();
@@ -1498,13 +1556,13 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
       if (readingFilter === "less" && !(insight.viewedCount > 0 && insight.lastViewedAt && currentTime - Date.parse(insight.lastViewedAt) > 14 * 86400000)) return false;
       return true;
     });
-    return sortLibraryTopics(filtered, sort, insights);
-  }, [ancestorIdsByTopic, categoryFilter, categoryName, currentTime, insights, matchingPointTopics, readingFilter, searchTerm, sort, topics]);
+    return sortLibraryTopics(filtered, sort, insights, randomSeed);
+  }, [ancestorIdsByTopic, categoryFilter, categoryName, currentTime, insights, matchingPointTopics, randomSeed, readingFilter, searchTerm, sort, topics]);
   const canShowTopics = topicsStatus === "loaded" && (insightsStatus === "loaded" || canRenderLibraryWithoutInsights(readingFilter, sort));
   const hasLoadError = topicsStatus === "error" || (!canShowTopics && insightsStatus === "error");
   const displayed = useMemo(() => visible.slice(0, visibleCount), [visible, visibleCount]);
   const scopeIds = useMemo(() => visible.map(topic => topic.id), [visible]);
-  useEffect(() => { queueMicrotask(() => setVisibleCount(LIBRARY_BATCH_SIZE)); }, [query, categoryFilter, readingFilter, sort]);
+  useEffect(() => { queueMicrotask(() => setVisibleCount(LIBRARY_BATCH_SIZE)); }, [query, categoryFilter, readingFilter, sort, randomSeed]);
   useEffect(() => {
     const sentinel = loadMoreRef.current;
     if (!sentinel || !canShowTopics || visibleCount >= visible.length) return;
@@ -1527,16 +1585,16 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
     }
   }
   function openRandomVisibleTopic() {
-    const topic = chooseRandomTopic(displayed, lastRandomTopicId);
+    const { topic, nextRecentIds } = pickRandomTopic(visible, recentRandomTopicIds);
     if (!topic) return;
-    setLastRandomTopicId(topic.id);
+    setRecentRandomTopicIds(nextRecentIds);
     if (window.matchMedia("(max-width: 760px)").matches) { onOpen(topic.id, scopeIds); window.history.replaceState({}, "", scopedUrl(topic.id)); }
     else window.open(scopedUrl(topic.id), "_blank", "noopener,noreferrer");
   }
   return <section className="page-wrap management-page library-page"><div className="management-heading"><div><span className="eyebrow">知识资产</span><h1 className="page-title">我的知识库</h1><p>选择专题，接着阅读。</p></div><div className="management-heading-meta"><span className="management-count">{topics.length} 个专题</span>{onRefresh && <button type="button" className="library-refresh-button" onClick={onRefresh} disabled={refreshing}>{refreshing ? "刷新中…" : "刷新"}</button>}</div></div>
     <div className="library-categories"><div className="library-categories-heading"><strong>专题分类</strong>{canManage && <button type="button" onClick={() => setCategoriesOpen(value => !value)} aria-expanded={categoriesOpen}>管理分类</button>}</div><div className="library-category-tabs" role="group" aria-label="按专题分类筛选"><button type="button" className={categoryFilter === "all" ? "active" : ""} aria-pressed={categoryFilter === "all"} onClick={() => updatePreferences({ categoryFilter: "all" })}>全部 <span>{topics.length}</span></button>{availableCategories.map(category => <button type="button" key={category.id} className={categoryFilter === category.id ? "active" : ""} aria-pressed={categoryFilter === category.id} onClick={() => updatePreferences({ categoryFilter: category.id })}>{categoryName(category.id)} <span>{categoryCounts.get(category.id)}</span></button>)}{categoryCounts.has("uncategorized") && <button type="button" className={categoryFilter === "uncategorized" ? "active" : ""} aria-pressed={categoryFilter === "uncategorized"} onClick={() => updatePreferences({ categoryFilter: "uncategorized" })}>未分类 <span>{categoryCounts.get("uncategorized")}</span></button>}</div></div>
     {canManage && categoriesOpen && <CategoryManager categories={categories} userId={userId} onSaved={onCategoriesChanged} onClose={() => setCategoriesOpen(false)} />}
-    <div className="library-filters"><strong>专题筛选 <span>{visible.length}</span></strong><label>阅读情况<select aria-label="按阅读情况筛选专题" value={readingFilter} onChange={event => updatePreferences({ readingFilter: event.target.value as LibraryPreferences["readingFilter"] })}><option value="all">全部状态</option><option value="unread">尚未阅读</option><option value="started">已开始阅读</option><option value="less">久未阅读</option></select></label><label>排序<select aria-label="专题排序" value={sort} onChange={event => { if (isLibrarySort(event.target.value)) updatePreferences({ sort: event.target.value }); }}>{LIBRARY_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="library-random-button" aria-label="从当前筛选结果中随机查看专题" title="随机查看当前列表中的专题" disabled={!canShowTopics || !visible.length} onClick={openRandomVisibleTopic}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1" fill="currentColor" stroke="none"/></svg></button><div className="library-layout" role="group" aria-label="展示方式"><button className={layout === "list" ? "active" : ""} onClick={() => updatePreferences({ layout: "list" })}>列表</button><button className={layout === "grid" ? "active" : ""} onClick={() => updatePreferences({ layout: "grid" })}>卡片</button></div></div>
+    <div className="library-filters"><strong>专题筛选 <span>{visible.length}</span></strong><label>阅读情况<select aria-label="按阅读情况筛选专题" value={readingFilter} onChange={event => updatePreferences({ readingFilter: event.target.value as LibraryPreferences["readingFilter"] })}><option value="all">全部状态</option><option value="unread">尚未阅读</option><option value="started">已开始阅读</option><option value="less">久未阅读</option></select></label><label>排序<select aria-label="专题排序" value={sort} onChange={event => { if (isLibrarySort(event.target.value)) { if (event.target.value === "random") reshuffleTopics(); updatePreferences({ sort: event.target.value }); } }}>{LIBRARY_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>{sort === "random" && <button type="button" className="library-shuffle-button" title="重新打乱当前筛选结果的排序" disabled={!canShowTopics || visible.length < 2} onClick={reshuffleTopics}>换一批顺序</button>}<button type="button" className="library-random-button" aria-label={visible.length ? `从全部 ${visible.length} 个筛选结果中随机查看专题` : "从当前筛选结果中随机查看专题"} title={visible.length ? `从全部 ${visible.length} 个筛选结果中随机打开专题` : "随机查看当前列表中的专题"} disabled={!canShowTopics || !visible.length} onClick={openRandomVisibleTopic}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1" fill="currentColor" stroke="none"/></svg></button><div className="library-layout" role="group" aria-label="展示方式"><button className={layout === "list" ? "active" : ""} onClick={() => updatePreferences({ layout: "list" })}>列表</button><button className={layout === "grid" ? "active" : ""} onClick={() => updatePreferences({ layout: "grid" })}>卡片</button></div></div>
     {!canShowTopics ? <div className="management-empty" role="status">{hasLoadError ? "专题或学习信息暂时无法加载，请刷新页面重试。" : topicsStatus === "loaded" ? "正在同步阅读记录…" : "正在加载专题…"}</div> : visible.length ? <div className={`library-list ${layout === "grid" ? "is-grid" : ""}`}>{displayed.map(topic => {
       const insight = insights[topic.id] || noInsight;
       const percentage = insight.pointCount ? Math.round(insight.viewedCount / insight.pointCount * 100) : 0;

@@ -83,7 +83,7 @@ const options = [
   { key: "width", label: "正文宽度", values: [["narrow", "窄"], ["standard", "标准"], ["wide", "宽"]] },
 ] as const;
 
-export function FocusReader({ topic, category, sections, points, visuals, notes, userId, initialPointId, preferences, onPreferencesChange, savedOffline, onToggleOffline, onOpenMenu, onBack, backLabel = "知识库", canGenerateAnswers, canManageVisuals, onGenerateAnswer, onExit }: {
+export function FocusReader({ topic, category, sections, points, visuals, notes, userId, initialPointId, preferences, onPreferencesChange, savedOffline, onToggleOffline, onRandomTopic, canRandomTopic = false, randomLoading = false, onOpenMenu, onBack, backLabel = "知识库", canGenerateAnswers, canManageVisuals, onGenerateAnswer, onExit }: {
   topic: Topic;
   category: string;
   sections: KnowledgePoint[];
@@ -96,6 +96,9 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
   onPreferencesChange: (next: ReaderPreferences) => void;
   savedOffline: boolean;
   onToggleOffline: () => void;
+  onRandomTopic?: () => void;
+  canRandomTopic?: boolean;
+  randomLoading?: boolean;
   onOpenMenu: () => void;
   onBack: () => void;
   backLabel?: string;
@@ -287,7 +290,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
 
   return <div className={`focus-reader focus-size-${preferences.size} focus-leading-${preferences.leading} focus-bg-${preferences.background} focus-width-${preferences.width}`}>
     <header className="focus-header">
-      <div className="focus-header-inner"><button className="focus-menu" onClick={onOpenMenu} aria-label="打开侧栏">☰</button><button className="focus-back" onClick={onBack}>← <span>返回{backLabel}</span></button><span className="focus-breadcrumb">{category} / {topic.title}</span><div className="focus-tools">{topic.status === "published" && <button onClick={onToggleOffline} aria-pressed={savedOffline}>{savedOffline ? "已离线" : "存离线"}</button>}{canManageVisuals && <Link className="focus-visual-link" href={`/visuals?topic=${topic.id}`}>视觉增强</Link>}<button onClick={() => { setTocOpen(value => !value); setSettingsOpen(false); }} aria-expanded={tocOpen}>目录</button><button onClick={() => { setSettingsOpen(value => !value); setTocOpen(false); }} aria-expanded={settingsOpen}>阅读设置</button><button className="focus-exit" onClick={() => onExit(activeId)}>退出专注</button></div></div>
+      <div className="focus-header-inner"><button className="focus-menu" onClick={onOpenMenu} aria-label="打开侧栏">☰</button><button className="focus-back" onClick={onBack}>← <span>返回{backLabel}</span></button><span className="focus-breadcrumb">{category} / {topic.title}</span><div className="focus-tools">{topic.status === "published" && onRandomTopic && <button type="button" className="focus-random-btn" disabled={randomLoading || !canRandomTopic} onClick={onRandomTopic}>{randomLoading ? "挑选中…" : "随机下一篇"}</button>}{topic.status === "published" && <button onClick={onToggleOffline} aria-pressed={savedOffline}>{savedOffline ? "已离线" : "存离线"}</button>}{canManageVisuals && <Link className="focus-visual-link" href={`/visuals?topic=${topic.id}`}>视觉增强</Link>}<button onClick={() => { setTocOpen(value => !value); setSettingsOpen(false); }} aria-expanded={tocOpen}>目录</button><button onClick={() => { setSettingsOpen(value => !value); setTocOpen(false); }} aria-expanded={settingsOpen}>阅读设置</button><button className="focus-exit" onClick={() => onExit(activeId)}>退出专注</button></div></div>
       <div className="focus-progress-track" role="progressbar" aria-label="阅读进度" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>
     </header>
 
@@ -297,6 +300,14 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
 
     <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} />{topic.summary && <p>{topic.summary}</p>}<div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><FocusTimer userId={userId} topicId={topic.id} /></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
       <FocusChapters sections={sections} pointsBySection={pointsBySection} visualsByPoint={visualsByPoint} notes={notes} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />
+      {topic.status === "published" && onRandomTopic && (
+        <div className="focus-end-actions">
+          <span>本篇已读完</span>
+          <button type="button" className="focus-end-random" disabled={randomLoading || !canRandomTopic} onClick={onRandomTopic}>
+            {randomLoading ? "正在随机挑选…" : "随机阅读下一篇 →"}
+          </button>
+        </div>
+      )}
     </article>
     {ordered.length > 0 && <nav className="focus-point-nav" aria-label="知识点导航"><button disabled={activeIndex <= 0} onClick={() => jump(`focus-point-${ordered[activeIndex - 1]?.id}`)}>← 上一个</button><span>{activeIndex + 1} / {ordered.length}</span><button disabled={activeIndex >= ordered.length - 1} onClick={() => jump(`focus-point-${ordered[activeIndex + 1]?.id}`)}>下一个 →</button></nav>}
   </div>;

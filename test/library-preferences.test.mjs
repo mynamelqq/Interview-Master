@@ -10,11 +10,16 @@ class MemoryStorage {
 
 test("library filters and sort survive remounts without leaking between users", () => {
   const storage = new MemoryStorage();
-  const selected = { categoryFilter: "category-1", readingFilter: "started", sort: "title", layout: "grid" };
+  const selected = { categoryFilter: "category-1", readingFilter: "started", sort: "least_read", layout: "grid" };
   saveLibraryPreferences("user-1", selected, storage);
 
   assert.deepEqual(readLibraryPreferences("user-1", storage), selected);
   assert.deepEqual(readLibraryPreferences("user-2", storage), { categoryFilter: "all", readingFilter: "all", sort: "created", layout: "list" });
+
+  for (const sort of ["least_read", "stale", "random", "created", "oldest", "recent", "title"]) {
+    saveLibraryPreferences("user-1", { ...selected, sort }, storage);
+    assert.equal(readLibraryPreferences("user-1", storage).sort, sort);
+  }
 });
 
 test("invalid saved library selections fall back to defaults", () => {

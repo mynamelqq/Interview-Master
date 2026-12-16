@@ -109,10 +109,13 @@
 .library-random-button { display: grid; place-items: center; width: 35px; height: 35px; flex: none; border: 1px solid #dfe6ee; border-radius: 6px; background: #fff; color: #286bd4; cursor: pointer; }
 .library-random-button:hover:not(:disabled) { border-color: #a9c2eb; background: #eaf1fe; }
 .library-random-button:disabled { color: #94a3b8; }
+.library-shuffle-button { height: 35px; padding: 0 11px; flex: none; border: 1px solid #dfe6ee; border-radius: 6px; background: #fff; color: #286bd4; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.library-shuffle-button:hover:not(:disabled) { border-color: #a9c2eb; background: #eaf1fe; }
+.library-shuffle-button:disabled { color: #94a3b8; cursor: not-allowed; }
 .library-layout { display: flex; align-items: center; gap: 2px; height: 35px; padding: 3px; border: 1px solid #dfe6ee; border-radius: 6px; background: #fff; }
 .library-layout button { height: 27px; padding: 0 9px; border: 0; border-radius: 4px; background: none; color: #64748b; font-size: 11px; cursor: pointer; }
 .library-layout button.active { background: #eaf1fe; color: #286bd4; font-weight: 700; }
-.nav-list button,.mobile-nav button,.reader-toolbar button,.reader-actions button,.library-category-tabs button,.library-layout button,.library-random-button,.draft-tabs button,.task-filters button,.eyebrow,.category-tag,.management-count,.management-heading .page-title,.library-categories-heading,.library-filters > strong,.library-overview,.library-row-meta,.library-row-progress,.reader-toolbar > span { user-select: none; }
+.nav-list button,.mobile-nav button,.reader-toolbar button,.reader-actions button,.library-category-tabs button,.library-layout button,.library-random-button,.library-shuffle-button,.draft-tabs button,.task-filters button,.eyebrow,.category-tag,.management-count,.management-heading .page-title,.library-categories-heading,.library-filters > strong,.library-overview,.library-row-meta,.library-row-progress,.reader-toolbar > span { user-select: none; }
 .library-list, .draft-worklist { border: 1px solid #e0e6ee; border-radius: 10px; background: #fff; overflow: hidden; }
 .library-load-more { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 20px; color: #64748b; font-size: 12px; }
 .library-load-more button { padding: 8px 14px; border: 1px solid #dfe6ee; border-radius: 6px; background: #fff; color: #286bd4; cursor: pointer; }

@@ -14,5 +14,9 @@ html[data-theme="dark"] .app-sidebar,html[data-theme="dark"] .workspace-topbar,h
 html[data-theme="dark"] .page-title,html[data-theme="dark"] .mobile-profile h1,html[data-theme="dark"] .mobile-section-title h2,html[data-theme="dark"] .mobile-saved-list button,html[data-theme="dark"] .mobile-home-intro h1,html[data-theme="dark"] .topic-tile strong{color:var(--ink)}
 html[data-theme="dark"] .nav-list button.active,html[data-theme="dark"] .reader-topic.selected{background:var(--mint);color:var(--green)}
 html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:var(--white);color:var(--ink);border-color:var(--line)}
-html[data-theme="dark"] .primary-btn,html[data-theme="dark"] .brand-mark{background:#357f5d;color:#fff}
+html[data-theme="dark"] .primary-btn,html[data-theme="dark"] .brand-mark,html[data-theme="dark"] .reader-end-random{background:#357f5d;color:#fff}
+html[data-theme="dark"] .reader-end-bar{background:var(--paper);border-color:var(--line)}
+html[data-theme="dark"] .reader-end-copy strong{color:var(--ink)}
+html[data-theme="dark"] .reader-end-copy span{color:var(--muted)}
+html[data-theme="dark"] .reader-end-back,html[data-theme="dark"] .reader-toolbar-actions .reader-random-btn{background:var(--white);border-color:var(--line);color:var(--green)}
 @media(max-width:760px){.profile-card{margin:18px 0;padding:18px}.profile-details>div{align-items:flex-start}}
