@@ -65,6 +65,12 @@ export function imageGenerationEndpoint(baseUrl: string, imageUrl?: string): str
   return url.toString();
 }
 
+export function resolveImageEndpoint(inputUrl: string): string {
+  const parsed = new URL(inputUrl.trim());
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return path ? imageGenerationEndpoint("", inputUrl.trim()) : imageGenerationEndpoint(inputUrl.trim());
+}
+
 export function isDashscopeImageEndpoint(endpoint: string): boolean {
   return new URL(endpoint).pathname.endsWith("/api/v1/services/aigc/multimodal-generation/generation");
 }

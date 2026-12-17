@@ -1,8 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { imageGenerationEndpoint, resolveImageEndpoint } from "./visual-enhancement.ts";
 
+export type AiModelGroupKind = "chat" | "image";
 export type AiModelConfig = { baseUrl: string; model: string; apiKey: string; signal?: AbortSignal };
-export type AiModelGroup = { id: string; name: string; baseUrl: string; model: string; source: "environment" | "custom" };
+export type AiImageModelConfig = { baseUrl: string; endpoint: string; model: string; apiKey: string };
+export type AiModelGroup = { id: string; name: string; baseUrl: string; model: string; source: "environment" | "custom"; kind?: AiModelGroupKind };
 
 function encryptionKey(): Buffer {
   const value = process.env.AI_CONFIG_ENCRYPTION_KEY;
@@ -31,6 +34,16 @@ export function environmentModelConfig(): AiModelConfig | null {
   return apiKey && model ? { baseUrl: process.env.AI_BASE_URL || "https://api.openai.com/v1", model, apiKey } : null;
 }
 
+export function environmentImageModelConfig(): AiImageModelConfig | null {
+  const apiKey = process.env.AI_IMAGE_API_KEY;
+  const baseUrl = process.env.AI_IMAGE_BASE_URL;
+  const endpointUrl = process.env.AI_IMAGE_URL;
+  const model = process.env.AI_IMAGE_MODEL || "gpt-image-2.5";
+  if (!apiKey || (!baseUrl && !endpointUrl)) return null;
+  const endpoint = imageGenerationEndpoint(baseUrl || "", endpointUrl);
+  return { baseUrl: (endpointUrl || baseUrl)!.replace(/\/$/, ""), endpoint, model, apiKey };
+}
+
 export function followupModelConfig(): AiModelConfig {
   const baseUrl = process.env.AI_FOLLOWUP_BASE_URL;
   const model = process.env.AI_FOLLOWUP_MODEL;
@@ -52,8 +65,22 @@ export async function resolveModelConfig(db: SupabaseClient, userId: string, gro
     if (!config) throw new Error("默认环境模型尚未配置，请选择或新增模型分组");
     return config;
   }
-  const { data, error } = await db.from("ai_model_groups").select("base_url,model,encrypted_api_key").eq("id", groupId).eq("user_id", userId).single();
-  if (error || !data) throw new Error("所选模型分组不存在或无法访问");
+  const { data, error } = await db.from("ai_model_groups").select("base_url,model,encrypted_api_key,kind").eq("id", groupId).eq("user_id", userId).single();
+  if (error || !data || (data.kind && data.kind !== "chat")) throw new Error("所选模型分组不存在或无法访问");
   try { return { baseUrl: data.base_url, model: data.model, apiKey: decryptApiKey(data.encrypted_api_key) }; }
   catch { throw new Error("模型分组密钥无法解密，请检查 AI_CONFIG_ENCRYPTION_KEY"); }
+}
+
+export async function resolveImageModelConfig(db: SupabaseClient, userId: string, groupId: string | null | undefined): Promise<AiImageModelConfig> {
+  if (!groupId || groupId === "env") {
+    const config = environmentImageModelConfig();
+    if (!config) throw new Error("请先配置 AI_IMAGE_API_KEY，以及 AI_IMAGE_URL 或 AI_IMAGE_BASE_URL，或在页面新增视觉模型分组");
+    return config;
+  }
+  const { data, error } = await db.from("ai_model_groups").select("base_url,model,encrypted_api_key,kind").eq("id", groupId).eq("user_id", userId).single();
+  if (error || !data || data.kind !== "image") throw new Error("所选视觉模型分组不存在或无法访问");
+  let apiKey: string;
+  try { apiKey = decryptApiKey(data.encrypted_api_key); }
+  catch { throw new Error("视觉模型分组密钥无法解密，请检查 AI_CONFIG_ENCRYPTION_KEY"); }
+  return { baseUrl: data.base_url, endpoint: resolveImageEndpoint(data.base_url), model: data.model, apiKey };
 }

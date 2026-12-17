@@ -1,5 +1,6 @@
+import { resolveImageModelConfig, type AiImageModelConfig } from "@/lib/ai-model-groups";
 import { visualAdmin } from "@/lib/visual-auth";
-import { detectImageFormat, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint } from "@/lib/visual-enhancement";
+import { detectImageFormat, imageBase64, imageGenerationBody, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint } from "@/lib/visual-enhancement";
 import { after } from "next/server";
 
 export const maxDuration = 300;
@@ -9,21 +10,26 @@ export async function POST(request: Request) {
   const access = await visualAdmin(request);
   if (access.error) return access.error;
   const { db } = access;
-  let body: { visualId?: string; prompt?: string };
+  let body: { visualId?: string; prompt?: string; groupId?: string };
   try { body = await request.json(); } catch { return Response.json({ error: "请求格式错误" }, { status: 400 }); }
   if (!body?.visualId || !uuid.test(body.visualId) || body.prompt !== undefined && (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 3000)) {
     return Response.json({ error: "图片参数无效" }, { status: 400 });
+  }
+  if (body.groupId !== undefined && typeof body.groupId !== "string") {
+    return Response.json({ error: "视觉模型分组无效" }, { status: 400 });
   }
   const { data: visual, error: visualError } = await db.from("knowledge_point_visuals").select("id,topic_id,knowledge_point_id,visual_type,title,source_content,storage_path,generation_status").eq("id", body.visualId).single();
   if (visualError || !visual) return Response.json({ error: "找不到视觉建议" }, { status: 404 });
   if (visual.visual_type !== "image") return Response.json({ error: "这条建议不是图片" }, { status: 400 });
   if (!visual.knowledge_point_id) return Response.json({ error: "请先把图示重新关联到知识点" }, { status: 409 });
   if (visual.generation_status === "running") return Response.json({ error: "图片正在生成" }, { status: 409 });
-  const key = process.env.AI_IMAGE_API_KEY;
-  const base = process.env.AI_IMAGE_BASE_URL;
-  const endpointUrl = process.env.AI_IMAGE_URL;
-  const model = process.env.AI_IMAGE_MODEL || "gpt-image-2.5";
-  if (!key || !base && !endpointUrl) return Response.json({ error: "请先配置 AI_IMAGE_API_KEY，以及 AI_IMAGE_URL 或 AI_IMAGE_BASE_URL" }, { status: 503 });
+  let imageConfig: AiImageModelConfig;
+  try { imageConfig = await resolveImageModelConfig(db, access.userId, body.groupId); }
+  catch (error) {
+    const status = !body.groupId || body.groupId === "env" ? 503 : 400;
+    return Response.json({ error: error instanceof Error ? error.message : "视觉模型分组不可用" }, { status });
+  }
+  const { endpoint, model, apiKey: key } = imageConfig;
   const prompt = (body.prompt || visual.source_content).trim();
   if (!prompt) return Response.json({ error: "请先填写图片描述" }, { status: 400 });
   const architectureGuide = /架构|内存区域|组成|层级|模块关系/.test(`${visual.title} ${prompt}`)
@@ -38,7 +44,6 @@ export async function POST(request: Request) {
   }
   after(async () => {
     try {
-      const endpoint = imageGenerationEndpoint(base || "", endpointUrl);
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },

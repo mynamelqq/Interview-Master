@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, shouldSkipVisualScan, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
 
 test("batch visual scans skip completed topics unless explicitly selected for rescan", () => {
   assert.equal(shouldSkipVisualScan("library", true, false), true);
@@ -38,6 +38,9 @@ test("image endpoint uses the configured gateway host and rejects unsafe result 
   assert.equal(imageGenerationEndpoint("https://example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"), "https://example.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
   assert.equal(imageGenerationEndpoint("https://gateway.example.com", "https://images.example.com/custom/generate"), "https://images.example.com/custom/generate");
   assert.equal(imageGenerationEndpoint("", "https://images.example.com/v1"), "https://images.example.com/v1/images/generations");
+  assert.equal(resolveImageEndpoint("https://dashscope.aliyuncs.com"), "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+  assert.equal(resolveImageEndpoint("https://images.example.com/v1"), "https://images.example.com/v1/images/generations");
+  assert.equal(resolveImageEndpoint("https://images.example.com/custom/generate"), "https://images.example.com/custom/generate");
   assert.throws(() => imageGenerationEndpoint("", "http://images.example.com/generate"), /HTTPS/);
   assert.throws(() => imageGenerationEndpoint("", "https://user:secret@images.example.com/generate"), /账号或密码/);
   const result = { output: { choices: [{ message: { content: [{ image: "https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/image.png" }] } }] } };

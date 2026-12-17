@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decryptApiKey, encryptApiKey, followupModelConfig, resolveModelConfig, validateBaseUrl } from "../lib/ai-model-groups.ts";
+import { decryptApiKey, encryptApiKey, followupModelConfig, resolveImageModelConfig, resolveModelConfig, validateBaseUrl } from "../lib/ai-model-groups.ts";
 
 test("followup answers require their own fast model configuration", () => {
   const names = ["AI_FOLLOWUP_BASE_URL", "AI_FOLLOWUP_MODEL", "AI_FOLLOWUP_API_KEY"];
@@ -84,6 +84,55 @@ test("resolveModelConfig falls back to environment settings when groupId is env 
     process.env.AI_API_KEY = "env-secret";
     assert.deepEqual(await resolveModelConfig(unusedDb, "owner-1", "env"), { baseUrl: "https://env.example/v1", model: "env-model", apiKey: "env-secret" });
     assert.deepEqual(await resolveModelConfig(unusedDb, "owner-1", undefined), { baseUrl: "https://env.example/v1", model: "env-model", apiKey: "env-secret" });
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+});
+
+test("resolveImageModelConfig resolves environment and custom image groups and enforces kind isolation", async () => {
+  const names = ["AI_CONFIG_ENCRYPTION_KEY", "AI_IMAGE_BASE_URL", "AI_IMAGE_URL", "AI_IMAGE_MODEL", "AI_IMAGE_API_KEY"];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.AI_CONFIG_ENCRYPTION_KEY = "3".repeat(64);
+  const encrypted = encryptApiKey("image-secret");
+  const mockDb = (row) => ({
+    from(table) {
+      assert.equal(table, "ai_model_groups");
+      return { select() { return { eq() { return { eq() { return { async single() { return { data: row, error: null }; } }; } }; } }; } };
+    },
+  });
+  try {
+    process.env.AI_IMAGE_BASE_URL = "https://dashscope.aliyuncs.com";
+    delete process.env.AI_IMAGE_URL;
+    process.env.AI_IMAGE_MODEL = "qwen-image-2.1-pro";
+    process.env.AI_IMAGE_API_KEY = "env-image-secret";
+    const envConfig = await resolveImageModelConfig(mockDb(null), "owner-1", "env");
+    assert.equal(envConfig.endpoint, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+    assert.equal(envConfig.model, "qwen-image-2.1-pro");
+    assert.equal(envConfig.apiKey, "env-image-secret");
+
+    const customConfig = await resolveImageModelConfig(
+      mockDb({ base_url: "https://images.example.com/v1", model: "custom-image", encrypted_api_key: encrypted, kind: "image" }),
+      "owner-1",
+      "img-group-1",
+    );
+    assert.deepEqual(customConfig, {
+      baseUrl: "https://images.example.com/v1",
+      endpoint: "https://images.example.com/v1/images/generations",
+      model: "custom-image",
+      apiKey: "image-secret",
+    });
+
+    await assert.rejects(
+      () => resolveImageModelConfig(mockDb({ base_url: "https://chat.example.com/v1", model: "chat-model", encrypted_api_key: encrypted, kind: "chat" }), "owner-1", "chat-group-1"),
+      /视觉模型分组不存在/,
+    );
+    await assert.rejects(
+      () => resolveModelConfig(mockDb({ base_url: "https://images.example.com/v1", model: "custom-image", encrypted_api_key: encrypted, kind: "image" }), "owner-1", "img-group-1"),
+      /模型分组不存在/,
+    );
   } finally {
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name];

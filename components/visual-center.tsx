@@ -27,6 +27,9 @@ export function VisualCenter() {
   const [modelGroups, setModelGroups] = useState<AiModelGroup[]>([]);
   const [modelGroupsStatus, setModelGroupsStatus] = useState<"loading" | "loaded" | "error">("loading");
   const [selectedModelGroupId, setSelectedModelGroupId] = useState("");
+  const [imageModelGroups, setImageModelGroups] = useState<AiModelGroup[]>([]);
+  const [imageModelGroupsStatus, setImageModelGroupsStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [selectedImageModelGroupId, setSelectedImageModelGroupId] = useState("");
   const [topics, setTopics] = useState<Pick<Topic, "id" | "title" | "created_at">[]>([]);
   const [topicId, setTopicId] = useState("");
   const [points, setPoints] = useState<KnowledgePoint[]>([]);
@@ -139,22 +142,40 @@ export function VisualCenter() {
 
   const loadModelGroups = useCallback(async (userId: string) => {
     if (!db) return;
-    try {
-      const { data } = await db.auth.getSession();
-      const token = data.session?.access_token;
-      if (!token) throw new Error("登录已过期，请重新登录");
-      const response = await fetch("/api/ai-model-groups", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-      const result: { groups?: AiModelGroup[]; error?: string } = await response.json();
-      if (!response.ok) throw new Error(result.error || "加载模型分组失败");
-      const groups = result.groups || [];
-      const saved = localStorageSafe.getItem(`im:model-group:${userId}`);
-      setModelGroups(groups);
-      setSelectedModelGroupId(groups.find(group => group.id === saved)?.id || groups[0]?.id || "");
-      setModelGroupsStatus("loaded");
-    } catch (caught) {
+    const { data } = await db.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) {
       setModelGroupsStatus("error");
-      setError(caught instanceof Error ? caught.message : "加载模型分组失败");
+      setImageModelGroupsStatus("error");
+      setError("登录已过期，请重新登录");
+      return;
     }
+    const fetchKind = async (kind: "chat" | "image") => {
+      const response = await fetch(`/api/ai-model-groups?kind=${kind}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const result: { groups?: AiModelGroup[]; error?: string } = await response.json();
+      if (!response.ok) throw new Error(result.error || (kind === "image" ? "加载视觉模型分组失败" : "加载模型分组失败"));
+      return result.groups || [];
+    };
+    await Promise.all([
+      fetchKind("chat").then(groups => {
+        const saved = localStorageSafe.getItem(`im:model-group:${userId}`);
+        setModelGroups(groups);
+        setSelectedModelGroupId(groups.find(group => group.id === saved)?.id || groups[0]?.id || "");
+        setModelGroupsStatus("loaded");
+      }).catch(caught => {
+        setModelGroupsStatus("error");
+        setError(caught instanceof Error ? caught.message : "加载模型分组失败");
+      }),
+      fetchKind("image").then(groups => {
+        const saved = localStorageSafe.getItem(`im:visual-model-group:${userId}`);
+        setImageModelGroups(groups);
+        setSelectedImageModelGroupId(groups.find(group => group.id === saved)?.id || groups[0]?.id || "");
+        setImageModelGroupsStatus("loaded");
+      }).catch(caught => {
+        setImageModelGroupsStatus("error");
+        setError(caught instanceof Error ? caught.message : "加载视觉模型分组失败");
+      }),
+    ]);
   }, []);
 
   useEffect(() => {
@@ -205,23 +226,30 @@ export function VisualCenter() {
   const pagedTopicChoices = visibleTopicChoices.slice(currentBatchPage * 12, (currentBatchPage + 1) * 12);
 
   const canScan = modelGroupsStatus === "loaded" && !!selectedModelGroupId;
+  const canGenerateImage = imageModelGroupsStatus === "loaded" && !!selectedImageModelGroupId;
 
   function selectModelGroup(id: string) {
     setSelectedModelGroupId(id);
     if (currentUserId) localStorageSafe.setItem(`im:model-group:${currentUserId}`, id);
   }
 
-  async function saveModelGroup(draft: ModelGroupDraft): Promise<{ group?: AiModelGroup; error?: string }> {
+  function selectImageModelGroup(id: string) {
+    setSelectedImageModelGroupId(id);
+    if (currentUserId) localStorageSafe.setItem(`im:visual-model-group:${currentUserId}`, id);
+  }
+
+  async function saveModelGroupByKind(kind: "chat" | "image", draft: ModelGroupDraft): Promise<{ group?: AiModelGroup; error?: string }> {
     if (!db) return { error: "请先登录" };
     try {
       const { data } = await db.auth.getSession();
       const token = data.session?.access_token;
       if (!token) return { error: "登录已过期，请重新登录" };
-      const response = await fetch("/api/ai-model-groups", { method: draft.id ? "PATCH" : "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(draft) });
+      const response = await fetch("/api/ai-model-groups", { method: draft.id ? "PATCH" : "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...draft, kind }) });
       const result: { group?: AiModelGroup; error?: string } = await response.json();
-      if (!response.ok || !result.group) return { error: result.error || "保存模型分组失败" };
+      if (!response.ok || !result.group) return { error: result.error || (kind === "image" ? "保存视觉模型分组失败" : "保存模型分组失败") };
       const group = result.group;
-      setModelGroups(current => draft.id ? current.map(item => item.id === group.id ? group : item) : [...current, group]);
+      const update = kind === "image" ? setImageModelGroups : setModelGroups;
+      update(current => draft.id ? current.map(item => item.id === group.id ? group : item) : [...current, group]);
       return { group };
     } catch { return { error: "网络请求失败，请重试" }; }
   }
@@ -330,12 +358,13 @@ export function VisualCenter() {
 
   async function createImage() {
     if (!db || !manualPointId || !manualPrompt.trim() || busy) return;
+    if (!canGenerateImage) { setError("请先选择或新增视觉模型分组"); return; }
     setError(""); setBusy("create");
     try {
       const pointTitle = points.find(point => point.id === manualPointId)?.title || "知识图解";
       const { data, error: saveError } = await db.from("knowledge_point_visuals").insert({ topic_id: topicId, knowledge_point_id: manualPointId, point_title: pointTitle, visual_type: "image", title: pointTitle, source_content: manualPrompt.trim(), caption: "手绘讲解图", rationale: "人工添加", status: "pending" }).select("*").single();
       if (saveError || !data) throw saveError || new Error("保存图片建议失败");
-      await api("/api/visuals/generate", { visualId: data.id });
+      await api("/api/visuals/generate", { visualId: data.id, groupId: selectedImageModelGroupId });
       setManualPrompt("");
       setVisuals(current => [...current, { ...(data as Visual), generation_status: "running" }]);
       setDrafts(current => ({ ...current, [data.id]: data.source_content }));
@@ -348,9 +377,10 @@ export function VisualCenter() {
 
   async function generate(visual: Visual) {
     if (busy) return;
+    if (!canGenerateImage) { setError("请先选择或新增视觉模型分组"); return; }
     setError(""); setBusy(visual.id);
     try {
-      await api("/api/visuals/generate", { visualId: visual.id, prompt: drafts[visual.id] });
+      await api("/api/visuals/generate", { visualId: visual.id, prompt: drafts[visual.id], groupId: selectedImageModelGroupId });
       setVisuals(current => current.map(item => item.id === visual.id ? { ...item, generation_status: "running", generation_error: null } : item));
       setReviewNotice("图片任务已提交；生成完成后会自动通过审核。");
       void loadJobs();
@@ -414,12 +444,12 @@ export function VisualCenter() {
       <section className="visual-overview" aria-label="专题视觉概况"><div><h2>{selected.title}</h2><p>图示和知识正文分开保存，审核通过后才会出现在阅读页。</p></div><dl><div><dt>知识点</dt><dd>{points.length}</dd></div><div><dt>已有 Mermaid</dt><dd>{mermaidCount}</dd></div><div><dt>待审核</dt><dd>{pendingCount}</dd></div><div><dt>已通过</dt><dd>{approvedCount}</dd></div><div><dt>未通过</dt><dd>{rejectedCount}</dd></div></dl></section>
       <section className="visual-actions" aria-label="扫描操作">
         <div><h2>扫描视觉需求</h2><p>只为能明显帮助理解的知识点提出建议。批量任务先选择专题，已扫描的专题默认不选。</p></div>
-        <ModelGroupPicker groups={modelGroups} selectedId={selectedModelGroupId} status={modelGroupsStatus} description="扫描视觉需求使用所选模型配置（与 AI 生成中心共用分组）" disabled={!!busy} onSelect={selectModelGroup} onSave={saveModelGroup} />
+        <ModelGroupPicker groups={modelGroups} selectedId={selectedModelGroupId} status={modelGroupsStatus} description="扫描视觉需求使用所选模型配置（与 AI 生成中心共用分组）" disabled={!!busy} onSelect={selectModelGroup} onSave={draft => saveModelGroupByKind("chat", draft)} />
         <div className="visual-action-buttons"><button disabled={!!busy || !canScan} onClick={() => void scan("topic")}>扫描当前专题</button><button disabled={!!busy || !scanHistoryReady || !canScan} onClick={() => openScanPicker("library")}>选择专题批量扫描</button><button disabled={!!busy || !scanHistoryReady || !canScan} onClick={() => openScanPicker("mermaid")}>选择专题优化 Mermaid</button>{(busy === "library" || busy === "mermaid") && <button className="visual-stop" disabled={stopping} onClick={() => void stopScan()}>{stopping ? "正在停止…" : "停止扫描"}</button>}</div>
         {pickerMode && <div className="visual-scan-picker"><div className="visual-picker-heading"><h3>{pickerMode === "library" ? "选择要扫描的专题" : "选择要优化 Mermaid 的专题"}</h3><span>已选 {selectedTopicIds.size} / {topics.length}</span></div><p>已扫描或已有图示的专题默认不选；需要重新分析时可手动勾选。</p><input type="search" aria-label="搜索专题" placeholder="搜索专题名称" value={topicSearch} onChange={event => { setTopicSearch(event.target.value); setBatchPage(0); }} /><div className="visual-picker-controls"><button type="button" onClick={() => setSelectedTopicIds(new Set(topics.filter(topic => !scannedTopicIds.has(topic.id) && (pickerMode === "mermaid" || !topicsWithVisuals.has(topic.id))).map(topic => topic.id)))}>选择未扫描专题</button><button type="button" onClick={() => setSelectedTopicIds(new Set())}>清空选择</button></div><div className="visual-picker-list">{pagedTopicChoices.map(topic => { const record = scanRecords.find(item => item.topic_id === topic.id && item.scan_mode === (pickerMode === "mermaid" ? "mermaid" : "general")); const hasVisuals = topicsWithVisuals.has(topic.id); return <label key={topic.id}><input type="checkbox" checked={selectedTopicIds.has(topic.id)} onChange={event => setSelectedTopicIds(current => { const next = new Set(current); if (event.target.checked) next.add(topic.id); else next.delete(topic.id); return next; })} /><span>{topic.title}</span><small>{record ? `已扫描 · ${new Date(record.scanned_at).toLocaleDateString("zh-CN")} · ${record.suggestion_count} 条建议` : hasVisuals ? "已有图示" : "未扫描"}</small></label>; })}{!visibleTopicChoices.length && <p>没有匹配的专题。</p>}</div><div className="visual-list-pagination"><span>匹配 {visibleTopicChoices.length} 个 · 第 {currentBatchPage + 1} / {batchPageCount} 页</span><div><button type="button" disabled={currentBatchPage === 0} onClick={() => setBatchPage(currentBatchPage - 1)}>上一页</button><button type="button" disabled={currentBatchPage >= batchPageCount - 1} onClick={() => setBatchPage(currentBatchPage + 1)}>下一页</button></div></div><div className="visual-picker-footer"><button type="button" onClick={() => setPickerMode(null)}>取消</button><button type="button" disabled={!selectedTopicIds.size || !!busy || !canScan} onClick={() => void scan(pickerMode, [...selectedTopicIds])}>开始扫描 {selectedTopicIds.size} 个专题</button></div></div>}
         {progress && <p className="visual-progress" role="status">{progress}</p>}
       </section>
-      <section className="visual-manual"><div><h2>生成手绘讲解图</h2><p>选择一个知识点，描述需要解释的结构或流程。提交后可继续操作页面；生成成功会自动通过审核。</p></div><div className="visual-manual-fields"><select aria-label="选择知识点" value={manualPointId} onChange={event => setManualPointId(event.target.value)}>{points.map(point => <option key={point.id} value={point.id}>{point.title}</option>)}</select><textarea aria-label="图片描述" placeholder="例如：画出 Redis AOF 写入、缓冲区、刷盘的先后关系；手绘讲解风，箭头清晰，不添加正文以外的机制。" value={manualPrompt} onChange={event => setManualPrompt(event.target.value)} rows={3} /><button disabled={!!busy || !manualPointId || !manualPrompt.trim()} onClick={() => void createImage()}>{busy === "create" ? "提交中…" : "生成图片"}</button></div></section>
+      <section className="visual-manual"><div><h2>生成手绘讲解图</h2><p>选择一个知识点，描述需要解释的结构或流程。提交后可继续操作页面；生成成功会自动通过审核。</p></div><ModelGroupPicker groups={imageModelGroups} selectedId={selectedImageModelGroupId} status={imageModelGroupsStatus} label="视觉模型分组" description="手绘讲解图与图片建议生成使用所选视觉模型配置" drawerCategory="视觉模型配置" namePlaceholder="例如：手绘生图" urlPlaceholder="https://dashscope.aliyuncs.com 或 https://example.com/v1" modelPlaceholder="例如：qwen-image-2.1-pro" disabled={!!busy} onSelect={selectImageModelGroup} onSave={draft => saveModelGroupByKind("image", draft)} /><div className="visual-manual-fields"><select aria-label="选择知识点" value={manualPointId} onChange={event => setManualPointId(event.target.value)}>{points.map(point => <option key={point.id} value={point.id}>{point.title}</option>)}</select><textarea aria-label="图片描述" placeholder="例如：画出 Redis AOF 写入、缓冲区、刷盘的先后关系；手绘讲解风，箭头清晰，不添加正文以外的机制。" value={manualPrompt} onChange={event => setManualPrompt(event.target.value)} rows={3} /><button disabled={!!busy || !canGenerateImage || !manualPointId || !manualPrompt.trim()} onClick={() => void createImage()}>{busy === "create" ? "提交中…" : "生成图片"}</button></div></section>
       <section className="visual-suggestions"><div className="visual-section-heading"><h2>视觉增强建议</h2><span>{visuals.length} 项</span></div><div className="visual-review-tabs" role="tablist" aria-label="视觉建议审核状态">{(["pending", "approved", "rejected"] as const).map(status => <button key={status} type="button" role="tab" id={`visual-tab-${status}`} aria-controls="visual-review-panel" aria-selected={reviewTab === status} className={reviewTab === status ? "active" : ""} onClick={() => { setReviewTab(status); setReviewPage(0); setReviewNotice(""); }}>{status === "pending" ? "待审核" : status === "approved" ? "已通过" : "未通过"}<span>{status === "pending" ? pendingCount : status === "approved" ? approvedCount : rejectedCount}</span></button>)}</div>{reviewNotice && <p className="visual-review-notice" role="status">{reviewNotice}</p>}<div id="visual-review-panel" role="tabpanel" aria-labelledby={`visual-tab-${reviewTab}`}>{loading ? <p>正在读取建议…</p> : shownVisuals.length ? pagedVisuals.map(visual => {
         const point = points.find(item => item.id === visual.knowledge_point_id);
         const src = visual.storage_path ? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
@@ -427,7 +457,7 @@ export function VisualCenter() {
           {src && <div className="visual-preview"><Image src={src} alt={visual.caption || visual.title} width={1536} height={1024} unoptimized /></div>}
           {visual.visual_type === "mermaid" && <MermaidDiagram source={drafts[visual.id] ?? visual.source_content} />}
           {visual.visual_type === "table" && <MarkdownContent content={drafts[visual.id] ?? visual.source_content} />}
-          {visual.status === "pending" && <><label className="visual-prompt-label" htmlFor={`visual-source-${visual.id}`}>{visual.visual_type === "image" ? "图片描述" : visual.visual_type === "mermaid" ? "Mermaid 源码" : "Markdown 表格"}</label><textarea id={`visual-source-${visual.id}`} value={drafts[visual.id] ?? visual.source_content} onChange={event => setDrafts(current => ({ ...current, [visual.id]: event.target.value }))} disabled={visual.generation_status === "running"} rows={visual.visual_type === "image" ? 3 : 5} />{visual.generation_error && <p className="visual-error-inline">{visual.generation_error}</p>}<div className="visual-row-actions">{visual.visual_type === "image" && <button disabled={!!busy || visual.generation_status === "running"} onClick={() => void generate(visual)}>{visual.generation_status === "running" ? "生成中…" : busy === visual.id ? "提交中…" : src ? "重新生成" : "生成图片"}</button>}{visual.visual_type !== "image" && <button disabled={!!busy} onClick={() => void save(visual, "approve")}>审核通过</button>}<button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "save")}>保存修改</button><button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "reject")}>标记未通过</button></div></>}
+          {visual.status === "pending" && <><label className="visual-prompt-label" htmlFor={`visual-source-${visual.id}`}>{visual.visual_type === "image" ? "图片描述" : visual.visual_type === "mermaid" ? "Mermaid 源码" : "Markdown 表格"}</label><textarea id={`visual-source-${visual.id}`} value={drafts[visual.id] ?? visual.source_content} onChange={event => setDrafts(current => ({ ...current, [visual.id]: event.target.value }))} disabled={visual.generation_status === "running"} rows={visual.visual_type === "image" ? 3 : 5} />{visual.generation_error && <p className="visual-error-inline">{visual.generation_error}</p>}<div className="visual-row-actions">{visual.visual_type === "image" && <button disabled={!!busy || !canGenerateImage || visual.generation_status === "running"} onClick={() => void generate(visual)}>{visual.generation_status === "running" ? "生成中…" : busy === visual.id ? "提交中…" : src ? "重新生成" : "生成图片"}</button>}{visual.visual_type !== "image" && <button disabled={!!busy} onClick={() => void save(visual, "approve")}>审核通过</button>}<button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "save")}>保存修改</button><button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "reject")}>标记未通过</button></div></>}
           {visual.status === "approved" && <div className="visual-row-actions"><button disabled={!!busy} onClick={() => void save(visual, "restore")}>撤回到待审核</button><button disabled={!!busy} onClick={() => void remove(visual)}>删除图示</button></div>}
           {visual.status === "rejected" && <div className="visual-row-actions"><button disabled={!!busy} onClick={() => void save(visual, "restore")}>恢复到待审核</button><button disabled={!!busy} onClick={() => void remove(visual)}>删除建议</button></div>}
         </article>;
