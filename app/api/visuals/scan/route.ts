@@ -1,3 +1,4 @@
+import { resolveModelConfig, type AiModelConfig } from "@/lib/ai-model-groups";
 import { visualAdmin } from "@/lib/visual-auth";
 import { extractMermaid, isWorthVisualizing, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
 
@@ -7,13 +8,9 @@ const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 type ScanPoint = { id: string; title: string; content_md: string | null; parent_id: string | null };
 type ExistingVisual = { knowledge_point_id: string | null; visual_type: string; title: string; caption: string; source_content: string; replaces_mermaid: boolean };
 
-async function analyze(topic: string, chapter: string, points: ScanPoint[], existing: ExistingVisual[], mermaidOnly: boolean) {
-  const key = process.env.AI_API_KEY;
-  const model = process.env.AI_MODEL;
-  const base = process.env.AI_BASE_URL;
-  if (!key || !model || !base) throw new Error("请先配置 AI_BASE_URL、AI_MODEL 和 AI_API_KEY");
-  const endpoint = `${base.replace(/\/$/, "")}/chat/completions`;
-  const requestBody = JSON.stringify({ model, response_format: { type: "json_object" }, messages: [
+async function analyze(topic: string, chapter: string, points: ScanPoint[], existing: ExistingVisual[], mermaidOnly: boolean, config: AiModelConfig) {
+  const endpoint = `${config.baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const requestBody = JSON.stringify({ model: config.model, response_format: { type: "json_object" }, messages: [
     { role: "system", content: "你是技术面试知识图解编辑。按章节理解整体结构和知识点之间的关系，只提出能明显降低理解难度的图示。重点检查结构、执行流程、时序、状态变化和关键对比；已有图示只在缺少不同且必要的视角时补充。一个知识点本轮最多一条建议，纯定义或现有解释足够清楚时不建议。严格返回 JSON。" },
     { role: "user", content: `
 专题：${topic}；章节：${chapter}。
@@ -157,7 +154,7 @@ benefit：图示对面试理解、记忆和复述的帮助。
     try {
       response = await fetch(endpoint, {
         method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
         body: requestBody,
         signal: AbortSignal.timeout(180000),
       });
@@ -183,11 +180,15 @@ export async function POST(request: Request) {
   const access = await visualAdmin(request);
   if (access.error) return access.error;
   const { db, userId } = access;
-  let body: { topicId?: string; mode?: "topic" | "library" | "mermaid"; jobId?: string; force?: boolean };
+  let body: { topicId?: string; mode?: "topic" | "library" | "mermaid"; jobId?: string; force?: boolean; groupId?: string };
   try { body = await request.json(); } catch { return Response.json({ error: "请求格式错误" }, { status: 400 }); }
   if (!body?.topicId || !uuid.test(body.topicId) || !["topic", "library", "mermaid"].includes(body.mode || "")) return Response.json({ error: "扫描参数无效" }, { status: 400 });
+  if (body.groupId !== undefined && typeof body.groupId !== "string") return Response.json({ error: "模型分组无效" }, { status: 400 });
   const { data: topic, error: topicError } = await db.from("topics").select("id,title").eq("id", body.topicId).single();
   if (topicError || !topic) return Response.json({ error: "找不到专题" }, { status: 404 });
+  let modelConfig: AiModelConfig;
+  try { modelConfig = await resolveModelConfig(db, userId, body.groupId); }
+  catch (error) { return Response.json({ error: error instanceof Error ? error.message : "模型分组不可用" }, { status: 400 }); }
   const scanKind = body.mode === "mermaid" ? "mermaid" : "general";
   if (body.mode !== "topic") {
     const { data: previous, error: historyError } = await db.from("visual_topic_scans").select("topic_id").eq("topic_id", topic.id).eq("scan_mode", scanKind).maybeSingle();
@@ -229,7 +230,7 @@ export async function POST(request: Request) {
     for (const group of groups) for (let start = 0; start < group.points.length; start += 8) {
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const chunk = group.points.slice(start, start + 8);
-      const suggestions = await analyze(topic.title, group.title, chunk, visuals, body.mode === "mermaid");
+      const suggestions = await analyze(topic.title, group.title, chunk, visuals, body.mode === "mermaid", modelConfig);
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const proposed = new Set<string>();
       const rows = suggestions.filter(item => {

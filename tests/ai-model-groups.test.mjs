@@ -73,3 +73,21 @@ test("model URLs require a secure endpoint without embedded credentials", () => 
   assert.throws(() => validateBaseUrl("https://user:secret@model.example/v1"));
   assert.throws(() => validateBaseUrl("https://model.example/v1?key=secret"));
 });
+
+test("resolveModelConfig falls back to environment settings when groupId is env or omitted", async () => {
+  const names = ["AI_BASE_URL", "AI_MODEL", "AI_API_KEY"];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const unusedDb = { from() { throw new Error("should not query database for env group"); } };
+  try {
+    process.env.AI_BASE_URL = "https://env.example/v1";
+    process.env.AI_MODEL = "env-model";
+    process.env.AI_API_KEY = "env-secret";
+    assert.deepEqual(await resolveModelConfig(unusedDb, "owner-1", "env"), { baseUrl: "https://env.example/v1", model: "env-model", apiKey: "env-secret" });
+    assert.deepEqual(await resolveModelConfig(unusedDb, "owner-1", undefined), { baseUrl: "https://env.example/v1", model: "env-model", apiKey: "env-secret" });
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+});
