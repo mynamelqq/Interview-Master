@@ -9,8 +9,9 @@ export const InterviewFollowups = memo(function InterviewFollowups({ point, canG
   onGenerate: (point: KnowledgePoint, question: string) => Promise<string | null>;
 }) {
   const [openQuestion, setOpenQuestion] = useState<string | null>(null);
-  const [generating, setGenerating] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [generating, setGenerating] = useState<Set<string>>(() => new Set());
+  const generatingRef = useRef(new Set<string>());
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const root = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -31,20 +32,23 @@ export const InterviewFollowups = memo(function InterviewFollowups({ point, canG
     const expanded = openQuestion === question;
     return <li key={`${question}-${index}`} className={`interview-followup-item ${expanded ? "answer-open" : ""}`}>
       {answer ? <span className="interview-answer-wrap"><button type="button" className="interview-question-answer" aria-expanded={expanded} aria-label={`${question}，查看简答`} onClick={() => setOpenQuestion(expanded ? null : question)}>{question}<span className="interview-answer-mark" aria-hidden="true"> ⓘ</span></button><span role="tooltip" className="interview-answer-tooltip">{answer}</span></span> : <span>{question}</span>}
-      {canGenerate && !answer && <button type="button" className="interview-generate-answer" disabled={!!generating} onClick={async () => {
-        setError("");
-        setGenerating(question);
+      {canGenerate && !answer && <button type="button" className="interview-generate-answer" disabled={generating.has(question)} onClick={async () => {
+        if (generatingRef.current.has(question)) return;
+        generatingRef.current.add(question);
+        setGenerating(new Set(generatingRef.current));
+        setErrors(current => ({ ...current, [question]: "" }));
         try {
           const result = await onGenerate(point, question);
           if (result) setOpenQuestion(question);
-          else setError(`「${question}」生成失败，请重试`);
+          else setErrors(current => ({ ...current, [question]: `「${question}」生成失败，请重试` }));
         } catch {
-          setError(`「${question}」生成失败，请重试`);
+          setErrors(current => ({ ...current, [question]: `「${question}」生成失败，请重试` }));
         } finally {
-          setGenerating(null);
+          generatingRef.current.delete(question);
+          setGenerating(new Set(generatingRef.current));
         }
-      }}>{generating === question ? "生成中…" : "生成"}</button>}
-      {error.startsWith(`「${question}」`) && <span className="interview-answer-error" role="alert">{error}</span>}
+      }}>{generating.has(question) ? "生成中…" : "生成"}</button>}
+      {errors[question] && <span className="interview-answer-error" role="alert">{errors[question]}</span>}
     </li>;
   })}</ul>;
 });
