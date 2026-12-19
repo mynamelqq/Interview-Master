@@ -7,6 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { normalizeMarkdown } from "@/lib/markdown";
+import { isMermaidBlock } from "@/lib/mermaid";
 import { MermaidDiagram } from "@/components/mermaid-diagram";
 
 function extractText(node: React.ReactNode): string {
@@ -21,9 +22,8 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const language = isValidElement<{ className?: string }>(children) ? children.props.className?.match(/language-([\w+#-]+)/)?.[1] : undefined;
-  const isMermaid = language?.toLowerCase() === "mermaid";
-  const rawText = useMemo(() => extractText(children), [children]);
-  if (isMermaid) {
+  const rawText = extractText(children);
+  if (isMermaidBlock(language, rawText)) {
     const source = rawText.trim();
     return <MermaidDiagram key={source} source={source} />;
   }

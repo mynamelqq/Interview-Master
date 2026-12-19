@@ -1,10 +1,11 @@
 "use client";
 
 import { sessionStorageSafe } from "@/lib/browser-storage";
+import { repairSequenceNotes } from "@/lib/mermaid";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-const STYLE_VERSION = "classic-v1";
+const STYLE_VERSION = "classic-v2";
 const SESSION_CACHE_PREFIX = `im:mermaid:${STYLE_VERSION}:`;
 let configuredVersion = "";
 let diagramNumber = 0;
@@ -179,6 +180,7 @@ function MermaidPreview({ source }: { source: string }) {
             securityLevel: "strict",
             theme: "base",
             look: "classic",
+            sequence: { useMaxWidth: false },
             flowchart: {
               useMaxWidth: false,
               nodeSpacing: 26,
@@ -222,7 +224,7 @@ function MermaidPreview({ source }: { source: string }) {
           configuredVersion = STYLE_VERSION;
         }
         const renderId = `knowledge-mermaid-${++diagramNumber}`;
-        const result = await mermaid.render(renderId, source);
+        const result = await mermaid.render(renderId, repairSequenceNotes(source));
         rememberSvg(source, result.svg);
         if (active) setSvg(result.svg);
       } catch {
