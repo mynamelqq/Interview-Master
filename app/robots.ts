@@ -7,6 +7,6 @@ export default function robots(): MetadataRoute.Robots {
       allow: "/",
       disallow: ["/workspace", "/api/", "/knowledge/", "/visuals", "/practice"],
     },
-    sitemap: process.env.SITE_URL ? new URL("/sitemap.xml", process.env.SITE_URL).href : undefined,
+    sitemap: new URL("/sitemap.xml", process.env.SITE_URL || "https://www.efrewew.icu").href,
   };
 }
