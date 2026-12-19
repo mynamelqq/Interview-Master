@@ -25,9 +25,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
           </h1>
           <p>用 10 道题找到薄弱点，再练习把原因、例子和取舍讲清楚。</p>
           <div className="im-actions">
-            <a className="im-btn" href="#test">
-              免费自测 <span>↘</span>
-            </a>
+            <Link className="im-btn" href="/quiz">
+              免费自测 <span>→</span>
+            </Link>
             <Link className="im-outline" href="/practice">
               AI 作答训练
             </Link>

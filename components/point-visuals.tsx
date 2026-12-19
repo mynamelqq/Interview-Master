@@ -1,5 +1,7 @@
 "use client";
 
+import { diagramPath } from "@/lib/diagram-path";
+
 import { memo, useState } from "react";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -12,7 +14,7 @@ export const PointVisuals = memo(function PointVisuals({ visuals }: { visuals: V
   const approved = visuals.filter(visual => visual.status === "approved");
   if (!approved.length) return null;
   return <div className="point-visuals">{approved.map(visual => {
-    const src = visual.storage_path ? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
+    const src = visual.storage_path ? diagramPath(visual.storage_path) ?? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
     return <figure className={`point-visual point-visual--${visual.visual_type}`} key={visual.id}>
       <figcaption><strong>{visual.title}</strong>{visual.caption && <span>{visual.caption}</span>}</figcaption>
       {visual.visual_type === "image" && src && <ImageVisual src={src} alt={visual.caption || visual.title} title={visual.title} />}

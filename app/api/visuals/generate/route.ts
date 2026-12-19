@@ -78,7 +78,7 @@ export async function POST(request: Request) {
       const format = detectImageFormat(data);
       if (!format) throw new Error(imageResponseDiagnostic(data));
       const path = `${visual.knowledge_point_id}/${visual.id}-${crypto.randomUUID()}.${format.extension}`;
-      const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: format.contentType, upsert: false });
+      const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: format.contentType, cacheControl: "31536000", upsert: false });
       if (uploadError) throw new Error(`保存图片失败：${uploadError.message}`);
       const { error: saveError } = await db.from("knowledge_point_visuals").update({ storage_path: path, generation_status: "completed", generation_error: null, status: "approved", updated_at: new Date().toISOString() }).eq("id", visual.id);
       if (saveError) {

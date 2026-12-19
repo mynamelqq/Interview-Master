@@ -160,7 +160,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
             <Link className="im-btn" href={"/workspace?back=" + encodeURIComponent(back)}>
               登录或注册{selected === "pilot" ? "后报名" : ""}
             </Link>
-            <Link href="/#test">免费自测</Link>
+            <Link href="/quiz">免费自测</Link>
           </div>
         </>
       ) : selected === "pilot" ? (
@@ -191,7 +191,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               {data.pilotFeedback && <small role="status">反馈已保存</small>}
             </form>
             <div className="im-actions">
-              <Link href="/#test">开始自测</Link>
+              <Link href="/quiz">开始自测</Link>
               <button className="im-outline" disabled={busy} onClick={() => act("leave")}>
                 退出内测
               </button>

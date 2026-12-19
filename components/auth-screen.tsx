@@ -421,7 +421,7 @@ export function AuthScreen() {
         >
           {mode === "password" ? "还没有账户？注册" : "返回密码登录"}
         </button>
-        <Link href="/#test">先体验免费自测</Link>
+        <Link href="/quiz">先体验免费自测</Link>
       </form>
     </main>
   );

@@ -1,5 +1,7 @@
 "use client";
 
+import { diagramPath } from "@/lib/diagram-path";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -32,7 +34,7 @@ export function VisualCenter() {
   const [selectedImageModelGroupId, setSelectedImageModelGroupId] = useState("");
   const [topics, setTopics] = useState<Pick<Topic, "id" | "title" | "created_at">[]>([]);
   const [topicId, setTopicId] = useState("");
-  const [points, setPoints] = useState<KnowledgePoint[]>([]);
+  const [points, setPoints] = useState<Pick<KnowledgePoint, "id" | "title" | "content_md">[]>([]);
   const [visuals, setVisuals] = useState<Visual[]>([]);
   const [reviewTab, setReviewTab] = useState<ReviewTab>("pending");
   const [reviewPage, setReviewPage] = useState(0);
@@ -113,9 +115,9 @@ export function VisualCenter() {
     if (!db || !id) { setPoints([]); setVisuals([]); return; }
     setLoading(true);
     try {
-      const { data: pointRows, error: pointError } = await db.from("knowledge_points").select("*").eq("topic_id", id).not("parent_id", "is", null).order("sort_order");
+      const { data: pointRows, error: pointError } = await db.from("knowledge_points").select("id,title,content_md").eq("topic_id", id).not("parent_id", "is", null).order("sort_order");
       if (pointError) throw pointError;
-      const loadedPoints = (pointRows || []) as KnowledgePoint[];
+      const loadedPoints = pointRows || [];
       setPoints(loadedPoints);
       setManualPointId(current => loadedPoints.some(point => point.id === current) ? current : loadedPoints[0]?.id || "");
       const { data: visualRows, error: visualError } = await db.from("knowledge_point_visuals").select("*").eq("topic_id", id).order("sort_order");
@@ -200,14 +202,18 @@ export function VisualCenter() {
 
   useEffect(() => { queueMicrotask(() => { void loadTopic(topicId); }); }, [topicId, loadTopic]);
 
-  const hasRunningImages = visuals.some(visual => visual.generation_status === "running") || jobs.some(job => job.scan_mode === "image" && job.status === "running");
+  const polling = useRef(false);
+  const runningHere = visuals.some(visual => visual.generation_status === "running");
+  const hasRunningImages = runningHere || jobs.some(job => job.scan_mode === "image" && job.status === "running");
   useEffect(() => {
     if (access !== "admin" || !hasRunningImages) return;
     const timer = window.setInterval(() => {
-      void Promise.all([refreshVisuals(topicId), loadJobs()]);
+      if (polling.current || document.hidden || !navigator.onLine) return;
+      polling.current = true;
+      void Promise.all([runningHere && refreshVisuals(topicId), loadJobs()]).finally(() => { polling.current = false; });
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [access, hasRunningImages, topicId, refreshVisuals, loadJobs]);
+  }, [access, hasRunningImages, runningHere, topicId, refreshVisuals, loadJobs]);
 
   const selected = topics.find(topic => topic.id === topicId);
   const occupied = useMemo(() => new Set(visuals.map(visual => visual.knowledge_point_id)), [visuals]);
@@ -452,7 +458,7 @@ export function VisualCenter() {
       <section className="visual-manual"><div><h2>生成手绘讲解图</h2><p>选择一个知识点，描述需要解释的结构或流程。提交后可继续操作页面；生成成功会自动通过审核。</p></div><ModelGroupPicker groups={imageModelGroups} selectedId={selectedImageModelGroupId} status={imageModelGroupsStatus} label="视觉模型分组" description="手绘讲解图与图片建议生成使用所选视觉模型配置" drawerCategory="视觉模型配置" namePlaceholder="例如：手绘生图" urlPlaceholder="https://dashscope.aliyuncs.com 或 https://example.com/v1" modelPlaceholder="例如：qwen-image-2.1-pro" disabled={!!busy} onSelect={selectImageModelGroup} onSave={draft => saveModelGroupByKind("image", draft)} /><div className="visual-manual-fields"><select aria-label="选择知识点" value={manualPointId} onChange={event => setManualPointId(event.target.value)}>{points.map(point => <option key={point.id} value={point.id}>{point.title}</option>)}</select><textarea aria-label="图片描述" placeholder="例如：画出 Redis AOF 写入、缓冲区、刷盘的先后关系；手绘讲解风，箭头清晰，不添加正文以外的机制。" value={manualPrompt} onChange={event => setManualPrompt(event.target.value)} rows={3} /><button disabled={!!busy || !canGenerateImage || !manualPointId || !manualPrompt.trim()} onClick={() => void createImage()}>{busy === "create" ? "提交中…" : "生成图片"}</button></div></section>
       <section className="visual-suggestions"><div className="visual-section-heading"><h2>视觉增强建议</h2><span>{visuals.length} 项</span></div><div className="visual-review-tabs" role="tablist" aria-label="视觉建议审核状态">{(["pending", "approved", "rejected"] as const).map(status => <button key={status} type="button" role="tab" id={`visual-tab-${status}`} aria-controls="visual-review-panel" aria-selected={reviewTab === status} className={reviewTab === status ? "active" : ""} onClick={() => { setReviewTab(status); setReviewPage(0); setReviewNotice(""); }}>{status === "pending" ? "待审核" : status === "approved" ? "已通过" : "未通过"}<span>{status === "pending" ? pendingCount : status === "approved" ? approvedCount : rejectedCount}</span></button>)}</div>{reviewNotice && <p className="visual-review-notice" role="status">{reviewNotice}</p>}<div id="visual-review-panel" role="tabpanel" aria-labelledby={`visual-tab-${reviewTab}`}>{loading ? <p>正在读取建议…</p> : shownVisuals.length ? pagedVisuals.map(visual => {
         const point = points.find(item => item.id === visual.knowledge_point_id);
-        const src = visual.storage_path ? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
+        const src = visual.storage_path ? diagramPath(visual.storage_path) ?? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
         return <article className="visual-row" key={visual.id}><div className="visual-row-head"><span className={`visual-kind kind-${visual.visual_type}`}>{visual.visual_type === "image" ? "手绘图片" : visual.visual_type === "mermaid" ? "流程图" : visual.visual_type === "table" ? "对比表" : visual.visual_type.toUpperCase()}</span><span className="visual-status">{visual.generation_status === "running" ? "图片生成中" : visual.generation_status === "failed" ? "生成失败" : visual.status === "approved" ? "已通过" : visual.status === "rejected" ? "未通过" : "待审核"}</span>{visual.priority_score !== null && <span className="visual-score">视觉收益 {visual.priority_score.toFixed(1)} / 5</span>}</div><h3>{visual.title}</h3><p className="visual-point-name">{point?.title || `原知识点「${visual.point_title}」已替换，请重新关联`}{visual.replaces_mermaid ? " · 替换原 Mermaid" : ""}</p>{!point && <select aria-label={`为${visual.title}重新关联知识点`} defaultValue="" onChange={event => void reattach(visual, event.target.value)} disabled={!!busy}><option value="">选择新的知识点</option>{points.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}{visual.rationale && <p className="visual-rationale">{visual.rationale}</p>}
           {src && <div className="visual-preview"><Image src={src} alt={visual.caption || visual.title} width={1536} height={1024} unoptimized /></div>}
           {visual.visual_type === "mermaid" && <MermaidDiagram source={drafts[visual.id] ?? visual.source_content} />}

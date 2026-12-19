@@ -11,6 +11,8 @@ test("public quiz explains answers and can repeat only missed questions", async 
     .getByRole("link", { name: /免费自测/ })
     .first()
     .click();
+  await expect(page).toHaveURL(/\/quiz$/);
+  await expect(page.getByRole("heading",{name:"Java 后端免费自测"})).toBeVisible();
   for (const option of [0, 2, 0, 1, 2, 1, 0, 2, 1, 0]) {
     await page.locator(".im-options button").nth(option).click();
     await expect(page.locator(".im-options .correct")).toHaveCount(1);
@@ -21,6 +23,7 @@ test("public quiz explains answers and can repeat only missed questions", async 
   await page.locator(".im-options button").nth(1).click();
   await page.getByRole("button", { name: "查看结果" }).click();
   await expect(page.getByText("本轮答对 1 / 1 题")).toBeVisible();
+  await page.getByRole("link",{name:"返回免费专题"}).click();
   await page.locator('#library a[href="/java/redis"]').click();
   await page.getByText("查看参考回答", { exact: true }).click();
   await expect(page.locator("details p")).toBeVisible();

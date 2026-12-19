@@ -21,6 +21,7 @@ const NotesPanel = dynamic(() => import("@/components/notes-panel").then(module 
 import { scheduleReview, type ReviewLevel, type ReviewProgress, type ReviewUndo } from "@/lib/review-schedule";
 const CardReview = dynamic(() => import("@/components/card-review").then(module => module.CardReview));
 import { reviewableDrafts } from "@/lib/topic-workflow";
+import { jobFields, mergeJobs, pollFilter, toJob } from "@/lib/job-list";
 import { jobStatusSignature, newlyCompletedJobIds } from "@/lib/generation-job-state";
 import { isRecommendationEligible, recommendPoints, type PointActivity, type PointCandidate, type PointRecommendation } from "@/lib/point-recommendations";
 const CasualCards = dynamic(() => import("@/components/casual-cards").then(module => module.CasualCards));
@@ -143,6 +144,14 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const [recommendationPreferencesReady, setRecommendationPreferencesReady] = useState(false);
   const [recommendationSettingsOpen, setRecommendationSettingsOpen] = useState(false);
   const recommendedPoolSignature = useRef("");
+  const jobCache = useRef<{ scope: string; rows: GenerationJob[] } | null>(null);
+  const jobRequest = useRef(0);
+  const jobPollBusy = useRef(false);
+  const insightsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (insightsTimer.current) clearTimeout(insightsTimer.current);
+    jobRequest.current++;
+  }, [currentUserId]);
   const completedJobsRef = useRef("");
   const jobsSnapshotRef = useRef<string | null>(null);
   const jobsDisplaySnapshotRef = useRef("");
@@ -312,22 +321,31 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       setTopicsLoad("loaded");
     }
   }, [applyCachedLibrary, currentUserId, initialTopicId]);
-  const loadJobs = useCallback(async () => {
-    if (!db) return;
+  const loadJobs = useCallback(async (incremental = false) => {
+    if (!db || !currentUserId || currentUserId !== authUserIdRef.current) return;
+    const request = ++jobRequest.current;
+    const scopedId = initialReaderScopeActive.current ? selectedId : null;
+    const scope = currentUserId + "/" + (scopedId || "");
+    const prior = incremental && jobCache.current?.scope === scope ? jobCache.current.rows : null;
     const rows: GenerationJob[] = [];
     const seenJobIds = new Set<string>();
-    for (let start = 0; ; start += 100) {
-      const jobsQuery = db.from("topic_generation_jobs").select("id,topic_id,input_title,status,raw_output,error_message,created_at,finished_at").order("created_at", { ascending: false }).order("id", { ascending: false });
-      const { data, error: jobsError } = await (initialReaderScopeActive.current && selectedId ? jobsQuery.eq("topic_id", selectedId) : jobsQuery).range(start, start + 99);
+    for (let start = 0; ; start += 500) {
+      const jobsQuery = db.from("topic_generation_jobs").select(jobFields).order("created_at", { ascending: false }).order("id", { ascending: false });
+      if (scopedId) jobsQuery.eq("topic_id", scopedId);
+      if (prior) jobsQuery.or(pollFilter(prior));
+      const { data, error: jobsError } = await jobsQuery.range(start, start + 499);
+      if (jobRequest.current !== request || authUserIdRef.current !== currentUserId) return;
       if (jobsError) { setError(jobsError.message); setJobsLoaded(true); return; }
-      for (const job of data as GenerationJob[] || []) {
+      for (const projected of data || []) {
+        const job = toJob(projected as unknown as Parameters<typeof toJob>[0]);
         if (seenJobIds.has(job.id)) continue;
         seenJobIds.add(job.id);
         rows.push(job);
       }
-      if (!data || data.length < 100) break;
+      if (!data || data.length < 500) break;
     }
-    const visibleJobs = rows;
+    const visibleJobs = mergeJobs(prior || [], rows);
+    jobCache.current = { scope, rows: visibleJobs };
     const snapshot = jobStatusSignature(visibleJobs);
     const displaySnapshot = visibleJobs.map(job => `${job.id}:${job.status}:${job.raw_output?.stage || ""}:${job.raw_output?.completed_sections || 0}:${job.raw_output?.total_sections || 0}:${job.error_message || ""}`).join("|");
     const hadJobsSnapshot = jobsSnapshotRef.current !== null;
@@ -339,18 +357,23 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     }
     setJobsLoaded(true);
     const topicRefresh = jobsChanged ? load({ force: true }) : null;
-    const completedSignature = rows.filter(job => job.status === "completed").map(job => job.id).sort().join(",");
-    const newlyCompletedIds = newlyCompletedJobIds(completedJobsRef.current, rows);
+    const completedSignature = visibleJobs.filter(job => job.status === "completed").map(job => job.id).sort().join(",");
+    const newlyCompletedIds = newlyCompletedJobIds(completedJobsRef.current, visibleJobs);
     if (completedSignature !== completedJobsRef.current) {
       completedJobsRef.current = completedSignature;
     }
     if (hadJobsSnapshot && selectedId && rows.some(job => job.topic_id === selectedId && newlyCompletedIds.includes(job.id))) {
-      const { data: latestPoints } = await db.from("knowledge_points").select("*").eq("topic_id", selectedId).order("sort_order");
+      const { data: latestPoints } = await db.from("knowledge_points").select("id,topic_id,parent_id,title,sort_order,content_md,example_md,key_takeaways,interview_questions,interview_question_answers,common_mistakes,verification_status").eq("topic_id", selectedId).order("sort_order");
       if (latestPoints && selectedIdRef.current === selectedId) { setPoints(latestPoints as KnowledgePoint[]); setPointsLoad({ topicId: selectedId, status: "loaded" }); }
     }
     if (topicRefresh) await topicRefresh;
-    if (hadJobsSnapshot && newlyCompletedIds.length && !initialReaderScopeActive.current) void loadInsights({ force: true });
-  }, [load, loadInsights, selectedId]);
+    if (hadJobsSnapshot && newlyCompletedIds.length && !initialReaderScopeActive.current) {
+      if (insightsTimer.current) clearTimeout(insightsTimer.current);
+      insightsTimer.current = setTimeout(() => {
+        if (authUserIdRef.current === currentUserId) void loadInsights({ force: true });
+      }, visibleJobs.some(job => job.status === "running" || job.status === "pending") ? 30000 : 0);
+    }
+  }, [load, loadInsights, selectedId, currentUserId]);
 
   useEffect(() => {
     if (!db) { queueMicrotask(() => setReady(true)); return; }
@@ -377,6 +400,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         setIsAdmin(null);
         setView(initialTopicId ? "reader" : "home");
         setTopicsLoad("loading");
+        jobCache.current = null;
         setJobs([]);
         setModelGroups([]);
         setModelGroupsStatus("loading");
@@ -518,8 +542,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     window.addEventListener("keydown", closeOnEscape);
     return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
   }, [mobileNavOpen]);
-  useEffect(() => { if (user && !offline) { void Promise.resolve().then(() => load()); } }, [user, offline, load]);
-  useEffect(() => { if (user && offline) { void Promise.resolve().then(() => load()); } }, [user, offline, load]);
+  useEffect(() => { if (currentUserId && !offline) { void Promise.resolve().then(() => load()); } }, [currentUserId, offline, load]);
+  useEffect(() => { if (currentUserId && offline) { void Promise.resolve().then(() => load()); } }, [currentUserId, offline, load]);
   useEffect(() => {
     if (!currentUserId || offline || topicsLoad !== "loaded" || initialReaderScopeActive.current) return;
     writeLibraryCache({
@@ -575,16 +599,21 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   const hasActiveJobs = useMemo(() => jobs.some(job => job.status === "pending" || job.status === "running"), [jobs]);
   const selectedTopic = topics.find(topic => topic.id === selectedId);
   useEffect(() => {
-    if (!user || isAdmin !== true || topicsLoad !== "loaded" || (view === "reader" && pointsLoad.status === "loading")) return;
+    if (!currentUserId || isAdmin !== true || topicsLoad !== "loaded" || (view === "reader" && pointsLoad.status === "loading")) return;
     const topicGenerating = selectedTopic?.generation_status === "pending" || selectedTopic?.generation_status === "running";
     const idleWithoutActiveJobs = !taskDrawerOpen && jobsLoaded && !hasActiveJobs && !topicGenerating;
     if (idleWithoutActiveJobs) return;
-    void Promise.resolve().then(loadJobs);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void loadJobs();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [user, isAdmin, topicsLoad, view, pointsLoad.status, taskDrawerOpen, jobsLoaded, hasActiveJobs, selectedTopic?.generation_status, loadJobs]);
+    let cancelled = false;
+    const poll = async (incremental: boolean) => {
+      if (cancelled || document.visibilityState !== "visible" || !navigator.onLine || jobPollBusy.current) return;
+      jobPollBusy.current = true;
+      try { await loadJobs(incremental); }
+      finally { jobPollBusy.current = false; }
+    };
+    void Promise.resolve().then(() => poll(!taskDrawerOpen));
+    const timer = window.setInterval(() => void poll(true), hasActiveJobs || topicGenerating ? 5000 : 30000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [currentUserId, isAdmin, topicsLoad, view, pointsLoad.status, taskDrawerOpen, jobsLoaded, hasActiveJobs, selectedTopic?.generation_status, loadJobs]);
   useEffect(() => {
     if (!db || !currentUserId || isAdmin !== true || modelGroupsStatus === "loaded" || (view !== "create" && view !== "reader" && !taskDrawerOpen) || topicsLoad !== "loaded" || (view === "reader" && pointsLoad.status === "loading")) return;
     let cancelled = false;
@@ -622,21 +651,21 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     } catch { return { error: "网络请求失败，请重试" }; }
   }
   useEffect(() => {
-    if (!db || !selectedId || !user) return;
+    if (!db || !selectedId || !currentUserId) return;
     let cancelled = false;
     queueMicrotask(() => { if (!cancelled) setVisuals([]); });
     if (offline) {
-      void getOfflineTopic(user.id, selectedId).then(saved => {
+      void getOfflineTopic(currentUserId, selectedId).then(saved => {
         if (cancelled) return;
         if (saved) { setPoints(saved.points); setPointsLoad({ topicId: selectedId, status: "loaded" }); setReviewsReady(true); }
         else setPointsLoad({ topicId: selectedId, status: "error" });
       });
       return () => { cancelled = true; };
     }
-    db.from("knowledge_points").select("*").eq("topic_id", selectedId).order("sort_order").then(({ data, error: loadError }) => {
+    db.from("knowledge_points").select("id,topic_id,parent_id,title,sort_order,content_md,example_md,key_takeaways,interview_questions,interview_question_answers,common_mistakes,verification_status").eq("topic_id", selectedId).order("sort_order").then(({ data, error: loadError }) => {
       if (cancelled) return;
       if (loadError) {
-        void getOfflineTopic(user.id, selectedId).then(saved => {
+        void getOfflineTopic(currentUserId, selectedId).then(saved => {
           if (cancelled) return;
           if (saved) { setPoints(saved.points); setPointsLoad({ topicId: selectedId, status: "loaded" }); setReviewsReady(true); }
           else { setError(loadError.message); setPointsLoad({ topicId: selectedId, status: "error" }); }
@@ -650,15 +679,15 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
         if (pointIds.length) void db!.from("knowledge_point_visuals").select("*").in("knowledge_point_id", pointIds).eq("status", "approved").order("sort_order").then(({ data: visualRows }) => {
           if (!cancelled && visualRows) setVisuals(visualRows as Visual[]);
         });
-        void getOfflineTopic(user.id, selectedId).then(saved => {
-          if (saved && loaded.length) void saveOfflineTopic(user.id, saved.topic, saved.categoryName, loaded);
+        void getOfflineTopic(currentUserId, selectedId).then(saved => {
+          if (saved && loaded.length) void saveOfflineTopic(currentUserId, saved.topic, saved.categoryName, loaded);
         }).catch(() => {});
         const ids = loaded.filter(point => point.parent_id).map(point => point.id);
         const sectionIds = loaded.filter(point => !point.parent_id).map(point => point.id);
         if (!sectionIds.length) { setMastery({}); setReviewProgress({}); setNotes({}); setReviewsReady(true); return; }
         void Promise.all([
-          ids.length ? db!.from("user_point_progress").select("knowledge_point_id,mastery_level,repetition_count,interval_days,last_reviewed_at,next_review_at").eq("user_id", user.id).in("knowledge_point_id", ids) : Promise.resolve({ data: [], error: null }),
-          db!.from("user_point_notes").select("knowledge_point_id,content_md").eq("user_id", user.id).in("knowledge_point_id", sectionIds),
+          ids.length ? db!.from("user_point_progress").select("knowledge_point_id,mastery_level,repetition_count,interval_days,last_reviewed_at,next_review_at").eq("user_id", currentUserId).in("knowledge_point_id", ids) : Promise.resolve({ data: [], error: null }),
+          db!.from("user_point_notes").select("knowledge_point_id,content_md").eq("user_id", currentUserId).in("knowledge_point_id", sectionIds),
         ]).then(([progressResult, noteResult]) => {
           if (cancelled) return;
           if (progressResult.error) setError(progressResult.error.message);
@@ -673,7 +702,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       }
     });
     return () => { cancelled = true; };
-  }, [selectedId, user, offline]);
+  }, [selectedId, currentUserId, offline]);
   useEffect(() => {
     const onHistoryChange = (event: PopStateEvent) => {
       const match = window.location.pathname.match(/^\/knowledge\/([^/]+)$/);
