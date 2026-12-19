@@ -1,3 +1,4 @@
+import { environmentModelConfig } from "@/lib/ai-model-groups";
 import { bank } from "@/lib/training-bank";
 import { nextReview, type Exercise } from "@/lib/training";
 import { authenticate, evaluateAnswer, failure, serviceDb } from "@/lib/training-server";
@@ -61,13 +62,7 @@ export async function POST(request: Request) {
       reviews?.find((row) => row.question_id === item.id && row.version === item.version)?.approved as
         boolean | undefined;
     const published = bank.filter(approved);
-    const available = !!(
-      service &&
-      process.env.AI_FOLLOWUP_MODEL &&
-      process.env.AI_FOLLOWUP_API_KEY &&
-      process.env.AI_FOLLOWUP_BASE_URL &&
-      published.length
-    );
+    const available = !!(service && environmentModelConfig() && published.length);
     if (action === "load") {
       const [signup, balance, history, orders] = await Promise.all([
         db.from("pilot_signups").select("user_id,feedback").eq("user_id", userId).maybeSingle(),

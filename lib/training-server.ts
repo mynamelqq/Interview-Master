@@ -1,8 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
-import { getRequestClient } from "./supabase";
-import { followupModelConfig } from "./ai-model-groups";
-import { gradingUsage } from "./grading-usage";
-import { parseFeedback } from "./training";
+import { getRequestClient } from "./supabase.ts";
+import { environmentModelConfig, validateBaseUrl } from "./ai-model-groups.ts";
+import { gradingUsage } from "./grading-usage.ts";
+import { parseFeedback } from "./training.ts";
 import type { bank } from "./training-bank";
 
 export function serviceDb() {
@@ -26,8 +26,9 @@ export async function evaluateAnswer(
   answer: string,
   record?: (usage: ReturnType<typeof gradingUsage>) => Promise<void>,
 ) {
-  const config = followupModelConfig();
-  const result = await fetch(config.baseUrl + "/chat/completions", {
+  const config = environmentModelConfig();
+  if (!config) throw new Error("请配置 AI_MODEL 和 AI_API_KEY");
+  const result = await fetch(validateBaseUrl(config.baseUrl) + "/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(45000),
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.apiKey },

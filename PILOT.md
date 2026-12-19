@@ -7,7 +7,7 @@
 已有库仅追加执行 [运营增量迁移](supabase/migrations/202612200001_operations.sql)，依赖 202612190002_memberships.sql。管理员从工作台打开 /operations。上线后核对普通用户拒绝访问、首次注册、登录自测、会员赠送、榜单和真实点评。测试脚本 supabase/tests/operations.sql 仅在隔离库运行。
 
 - 运营中心按北京时间统计，增长以已验证普通用户的账号创建日期归组。自测只统计登录后完成整套题的账号，未回填匿名访问；历史访问不完整。运营数据由管理员权限校验后的数据库函数返回，后台不读取私人笔记和回答原文。
-- AI 点评需配置 SUPABASE_SERVICE_ROLE_KEY 和 AI_FOLLOWUP_BASE_URL、AI_FOLLOWUP_MODEL、AI_FOLLOWUP_API_KEY。管理员逐题发布后普通用户才可提交。每账号每分钟最多 5 次、每小时最多 60 次预占，失败仍计入防刷次数。GRADING_INPUT_PRICE 和 GRADING_OUTPUT_PRICE 按人民币每百万 Token 设置，未配置时保留空值。费用不覆盖缓存折扣、阶梯计价和其他 AI 业务。
+- AI 点评需配置 SUPABASE_SERVICE_ROLE_KEY 和 AI_BASE_URL、AI_MODEL、AI_API_KEY。管理员逐题发布后普通用户才可提交。每账号每分钟最多 5 次、每小时最多 60 次预占，失败仍计入防刷次数。GRADING_INPUT_PRICE 和 GRADING_OUTPUT_PRICE 按人民币每百万 Token 设置，未配置时保留空值。费用不覆盖缓存折扣、阶梯计价和其他 AI 业务。
 - 启用注册防刷需设置 NEXT_PUBLIC_TURNSTILE_SITE_KEY 后重新构建，并在 Supabase Auth 配置对应的 Cloudflare Turnstile 密钥和邮件限频，参见 [验证码防护](https://supabase.com/docs/guides/auth/auth-captcha) 与 [认证限频](https://supabase.com/docs/guides/auth/rate-limits)。未配置时仅沿用现有邮件冷却与服务商限制。
 - 核实运营主体、实际模型供应商、数据保存规则及支持渠道，设置 NEXT_PUBLIC_SUPPORT_EMAIL，再复核 /privacy 与 /terms。分别记录 QQ、163 实际收信延时及登录结果，不保存验证码。
 
@@ -23,7 +23,7 @@
 
 1. 先在隔离环境按顺序应用数据库迁移。旧库从尚未执行的文件开始，本阶段新增 `supabase/migrations/202612190001_training.sql`。核对管理员列表，历史的 `202611250002_admin_readers.sql` 会将当时的已有账号设为管理员。用隔离库执行 `psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/training.sql`，脚本在事务中回滚。
 2. 按 `.env.example` 补齐配置。将正式 HTTPS 域名写入 SITE_URL，不带尾斜线，重新构建 sitemap。Supabase Auth 允许跳回本机和正式域名的 `/workspace` 以及带 back 参数的同一路径。注册邮件确认与普通登录各测试一次。
-3. 报名和审核使用登录态与数据库权限。额度、点评历史和订单另需 SUPABASE_SERVICE_ROLE_KEY，此密钥只可放在服务端。AI 复用 AI_FOLLOWUP_BASE_URL、AI_FOLLOWUP_MODEL、AI_FOLLOWUP_API_KEY，模型须支持 Chat Completions JSON。每次最多提交 2000 字，服务端发给模型的内容包含题目、评分依据和回答，保存的点评中可能有回答摘录。
+3. 报名和审核使用登录态与数据库权限。额度、点评历史和订单另需 SUPABASE_SERVICE_ROLE_KEY，此密钥只可放在服务端。AI 复用 AI_BASE_URL、AI_MODEL、AI_API_KEY，模型须支持 Chat Completions JSON。每次最多提交 2000 字，服务端发给模型的内容包含题目、评分依据和回答，保存的点评中可能有回答摘录。
 4. 管理员登录 `/practice?tab=review`，选择专题，逐题检查后发布。使用普通账号检查发布范围，分别以完整回答、只答到一点、跑题回答验证评分。两项遗漏安排 6 小时后复习，一项遗漏为 24 小时，两项覆盖则不再排期。训练记录独立于知识库的自评卡片。请求失败释放额度，崩溃遗留的预占两分钟后失效。
 5. 在 `/practice?tab=pilot` 测试报名、反馈、退出。退出会删除报名及反馈，训练记录仍属账号。下方文案在对应功能可用之后使用。本次只做站内招募，未外发。
 6. 沙箱跑通之前保持真实收款关闭。上线后检查手机和桌面两端访问、登录和实际支付结果。
