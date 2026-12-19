@@ -42,7 +42,8 @@ import { FeedbackCenter, PointFeedbackForm } from "@/components/point-feedback";
 import { getOfflineTopic, listOfflineTopicIds, listOfflineTopics, removeOfflineTopic, saveOfflineTopic, type OfflineTopic } from "@/lib/offline-topics";
 import { clearLibraryCache, isLibraryCacheFresh, readLibraryCache, readLibraryCacheSync, readLibraryScope, saveLibraryScope, writeLibraryCache, type LibraryCacheEntry, type TopicInsight } from "@/lib/library-cache";
 import { canRenderLibraryWithoutInsights, DEFAULT_LIBRARY_PREFERENCES, isLibrarySort, LIBRARY_SORT_OPTIONS, pickRandomTopic, readLibraryPreferences, resolveReaderRandomPool, saveLibraryPreferences, sortLibraryTopics, type LibraryPreferences } from "@/lib/library-topics";
-import { normalizeDisplayName, userDisplayName } from "@/lib/user-profile";
+import { AuthScreen } from "@/components/auth-screen";
+import { userDisplayName } from "@/lib/user-profile";
 import { NotificationBell, NotificationDrawer, NotificationPublisher, useNotifications } from "@/components/notifications";
 import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
@@ -405,6 +406,10 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
             applyCachedLibrary(cached);
           }
         }
+      }
+      if (next && !initialTopicId) {
+        const back = new URLSearchParams(window.location.search).get("back");
+        if (back && /^\/practice(?:\?[a-z0-9=&-]+)?$/.test(back)) window.location.replace(back);
       }
       setUser(next);
     }
@@ -972,7 +977,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     if ((next === "create" || next === "drafts" || next === "feedback" || next === "notifications") && isAdmin !== true) return;
     setView(next); setError(""); setFocus(false); setMobileNavOpen(false);
     setReadingNavOpen(false);
-    window.history.pushState({ workspaceView: next }, "", "/");
+    window.history.pushState({ workspaceView: next }, "", "/workspace");
     if (initialReaderScopeActive.current) { initialReaderScopeActive.current = false; setReaderScopeOnly(false); setReaderTopicIds(null); void loadAllTopics(); }
   }
   const refreshLibrary = useCallback(async () => {
@@ -1275,6 +1280,8 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       <button className="brand" onClick={() => navigate("home")}><span className="brand-mark">IM</span><span>Interview<br /><strong>Master</strong></span></button>
       <div className="sidebar-caption">工作空间</div>
       <nav className="nav-list" aria-label="主导航">
+        {isAdmin && !offline && <button onClick={()=>router.push("/operations")}><span>▥</span>运营中心</button>}
+        {!offline && <button onClick={() => router.push("/practice")}><span>◎</span>AI 面试训练</button>}
         <button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}><span>⌂</span>学习首页</button>
         <button className={view === "browse" ? "active" : ""} onClick={() => navigate("browse")}><span>◈</span>随便看看</button>
         <button className={view === "library" || (view === "reader" && selected?.status === "published") ? "active" : ""} onClick={() => navigate("library")}><span>▤</span>我的知识库</button>
@@ -1790,49 +1797,3 @@ const ChapterNote = memo(function ChapterNote({ section, note, onSave }: { secti
   const [saving, setSaving] = useState(false);
   return <div className="personal-note chapter-note"><div className="personal-note-heading"><strong>本章笔记</strong><button onClick={() => { setDraft(note); setEditing(value => !value); }}>{editing ? "收起" : note ? "编辑笔记" : "添加笔记"}</button></div>{editing ? <div className="note-editor"><textarea aria-label={`${section.title}的笔记`} value={draft} onChange={event => setDraft(event.target.value)} rows={6} placeholder="记录这一章的理解、疑问或补充…" /><button className="primary-btn" disabled={saving} onClick={async () => { setSaving(true); const saved = await onSave(section.id, draft); setSaving(false); if (saved) setEditing(false); }}>{saving ? "保存中…" : "保存笔记"}</button></div> : note ? <MarkdownContent content={note} className="note-content" prose /> : <p>把这一章的重点和疑问记在这里。</p>}</div>;
 });
-
-function AuthScreen() {
-  const [register, setRegister] = useState(false);
-  const [awaitingEmail, setAwaitingEmail] = useState(false);
-  const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (!db) return;
-    const name = register ? normalizeDisplayName(displayName) : null;
-    if (register && !name) { setMessage("显示名称需要 2–40 个字符。"); return; }
-    if (register && password !== confirmPassword) { setMessage("两次输入的密码不一致。"); return; }
-    setBusy(true); setMessage("");
-    const result = register
-      ? await db.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin, data: { display_name: name } } })
-      : await db.auth.signInWithPassword({ email: email.trim(), password });
-    setBusy(false);
-    if (result.error) { setMessage(result.error.message); return; }
-    if (register && !result.data.session) setAwaitingEmail(true);
-  }
-  async function resend() {
-    if (!db) return;
-    setBusy(true); setMessage("");
-    const { error } = await db.auth.resend({ type: "signup", email, options: { emailRedirectTo: window.location.origin } });
-    setBusy(false);
-    setMessage(error ? error.message : "确认邮件已重新发送。请检查收件箱和垃圾邮件文件夹。");
-  }
-  return <div className="auth-page"><div className="auth-intro"><div className="brand-mark">IM</div><h1>把每个面试专题，<br />学成自己的知识。</h1><p>完整阅读，随时回顾，持续积累。<br />你的技术知识库，从这里开始。</p></div>{awaitingEmail ? <section className="auth-form email-confirm" aria-labelledby="email-confirm-title"><div className="email-symbol" aria-hidden="true">✉</div><h2 id="email-confirm-title">请确认你的邮箱</h2><p>我们已向 <strong>{email}</strong> 发送确认邮件。</p><ol><li>打开邮箱，找到 Interview Master 的确认邮件。</li><li>点击邮件中的确认链接。</li><li>返回这里登录，开始阅读专题。</li></ol><p className="email-help">没有收到？先查看垃圾邮件文件夹。邮件送达可能需要几分钟。</p><button className="primary-btn" disabled={busy} onClick={resend}>{busy ? "正在发送…" : "重新发送确认邮件"}</button><button className="text-btn" onClick={() => { setAwaitingEmail(false); setRegister(false); setMessage(""); }}>已确认，返回登录</button>{message && <p role="status" className="auth-message">{message}</p>}</section> : <form className={`auth-form ${register ? "auth-register" : ""}`} onSubmit={submit}><h2>{register ? "创建账户" : "欢迎回来"}</h2><p>{register ? "填写基本信息，开始建立自己的知识库。" : "登录后同步你的专题和学习内容。"}</p>{register && <><label htmlFor="display-name">显示名称</label><input id="display-name" name="displayName" type="text" autoComplete="nickname" value={displayName} onChange={event => setDisplayName(event.target.value)} minLength={2} maxLength={40} placeholder="阅读和学习记录中显示的名字" required /><small className="auth-field-help">2–40 个字符，注册后用于显示你的账户名称。</small></>}<label htmlFor="email">邮箱</label><input id="email" name="email" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required /><label htmlFor="password">密码</label><input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={6} value={password} onChange={event => setPassword(event.target.value)} required />{register && <><label htmlFor="confirm-password">确认密码</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={6} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required /></>}<button className="primary-btn" disabled={busy}>{busy ? "请稍候…" : register ? "创建账户" : "登录"}</button>{message && <p role="alert" className="auth-message">{message}</p>}<button type="button" className="text-btn" onClick={() => { setRegister(value => !value); setMessage(""); setConfirmPassword(""); }}>{register ? "已有账户？登录" : "还没有账户？注册"}</button></form>}</div>;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-

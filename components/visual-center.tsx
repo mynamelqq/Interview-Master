@@ -435,9 +435,9 @@ export function VisualCenter() {
   }
 
   if (access === "loading") return <main className="visual-center visual-state">正在验证访问权限…</main>;
-  if (access === "denied") return <main className="visual-center visual-state"><h1>视觉增强中心</h1><p>请以管理员身份登录后使用。</p><Link href="/">返回学习首页</Link></main>;
+  if (access === "denied") return <main className="visual-center visual-state"><h1>视觉增强中心</h1><p>请以管理员身份登录后使用。</p><Link href="/workspace">返回学习首页</Link></main>;
   return <main className="visual-center">
-    <header className="visual-header"><Link href="/" className="visual-back">← 返回工作空间</Link><div><p>内容工作区</p><h1>视觉增强中心</h1><span>扫描建议后审核图表；图片生成成功后自动发布。</span></div></header>
+    <header className="visual-header"><Link href="/workspace" className="visual-back">← 返回工作空间</Link><div><p>内容工作区</p><h1>视觉增强中心</h1><span>扫描建议后审核图表；图片生成成功后自动发布。</span></div></header>
     <div className="visual-toolbar"><span className="visual-topic-label">当前专题</span><TopicPagePicker topics={topics} value={topicId} disabled={!!busy} onChange={id => { setTopicId(id); setProgress(""); setReviewNotice(""); }} />{selected && <Link href={`/knowledge/${selected.id}`}>查看专题</Link>}</div>
     {error && <div className="visual-error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
     {selected ? <>

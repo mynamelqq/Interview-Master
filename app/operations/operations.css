@@ -1,0 +1,137 @@
+.ops {
+  max-width: 1190px;
+  margin: auto;
+  padding: 36px 5% 90px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.ops header,
+.ops nav,
+.ops form,
+.ops section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.ops header {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ops header span {
+  margin-left: auto;
+}
+.ops h1 {
+  font-size: 36px;
+  font-weight: 750;
+  margin-bottom: 26px;
+}
+.ops h2 {
+  font-weight: 700;
+  font-size: 20px;
+  margin: 32px 0 14px;
+}
+.ops button,
+.ops input,
+.ops textarea {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 13px;
+  max-width: 100%;
+}
+.ops button[aria-pressed="true"],
+.ops form button {
+  color: white;
+  background: #17634e;
+}
+.ops a {
+  color: var(--green);
+  text-decoration: underline;
+}
+.ops p {
+  margin: 16px 0;
+  color: var(--muted);
+  line-height: 1.9;
+}
+.ops section {
+  background: #174b40;
+  color: #cef2e4;
+  padding: 25px;
+  border-radius: 16px;
+}
+.ops section div {
+  flex: 1;
+  min-width: 90px;
+}
+.ops strong {
+  font-size: 32px;
+  color: white;
+  display: block;
+}
+.ops textarea {
+  width: 100%;
+  display: block;
+  font-family: monospace;
+}
+.op-scroll,
+.op-bars {
+  overflow: auto;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 16px 0;
+}
+.ops table {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+.ops th,
+.ops td {
+  padding: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ops td:last-child {
+  white-space: normal;
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.op-bars {
+  display: flex;
+  align-items: end;
+  padding: 20px;
+  gap: 9px;
+  min-height: 205px;
+}
+.op-bars div {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  min-width: 36px;
+}
+.op-bars i {
+  display: block;
+  background: #32957c;
+  border-radius: 4px 4px 0 0;
+  margin: 6px auto;
+  width: 65%;
+}
+@media (max-width: 600px) {
+  .ops nav {
+    gap: 6px;
+  }
+  .ops button {
+    padding: 8px;
+  }
+  .ops header {
+    gap: 6px;
+  }
+  .ops section div {
+    min-width: 74px;
+  }
+  .ops header span {
+    font-size: 11px;
+  }
+}

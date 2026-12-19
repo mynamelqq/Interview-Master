@@ -11,7 +11,7 @@ test("login and registration remain usable when browser storage is blocked", asy
       });
     }
   });
-  await page.goto("/");
+  await page.goto("/workspace");
   await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
   await page.getByLabel("邮箱", { exact: true }).fill("reader@example.test");
   await page.getByLabel("密码", { exact: true }).fill("test-password");
@@ -22,7 +22,7 @@ test("login and registration remain usable when browser storage is blocked", asy
 });
 
 test("offline navigation restores the cached application shell", async ({ page, context }) => {
-  await page.goto("/");
+  await page.goto("/workspace");
   await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;

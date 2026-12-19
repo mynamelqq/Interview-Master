@@ -1,6 +1,6 @@
-const SHELL_CACHE = "im-shell-v1";
+const SHELL_CACHE = "im-shell-v2";
 const STATIC_CACHE = "im-static-v2";
-const SHELL_FILES = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
+const SHELL_FILES = ["/workspace", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
@@ -20,7 +20,7 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(async () => (await caches.open(SHELL_CACHE)).match("/")));
+    event.respondWith(fetch(request).catch(async () => (await caches.open(SHELL_CACHE)).match("/workspace")));
     return;
   }
 

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import {StudyVisit} from "@/components/study-visit";
 import { PwaRegister } from "@/components/pwa-register";
 import { PerformanceRecorder } from "@/components/performance-recorder";
 import { AppearanceInitializer } from "@/components/appearance-settings";
@@ -31,5 +32,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#1d6c56", viewportFit: "cover" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  return <html lang="zh-CN"><body>{children}<AppearanceInitializer /><PwaRegister /><PerformanceRecorder /></body></html>;
+  return <html lang="zh-CN"><body>{children}<AppearanceInitializer /><PwaRegister /><StudyVisit /><PerformanceRecorder /></body></html>;
 }

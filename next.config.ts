@@ -3,10 +3,11 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  serverExternalPackages: ["alipay-sdk"],
   devIndicators: false,
   async headers() {
     return [{
-      source: "/:path*",
+      source: "/:private(operations|workspace|practice|api|knowledge|visuals)/:path*",
       headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive, noimageindex, nosnippet" }],
     }];
   },

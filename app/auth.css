@@ -5,3 +5,20 @@
 .auth-form input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .auth-form .auth-message[role="alert"]{color:#a54035;font-size:13px;line-height:1.5;margin:14px 0 0}
 @media(max-width:760px){.auth-register{width:84%;padding:40px 0 90px}}
+
+.im-auth .im-auth-logo {display:flex;gap:12px;align-items:center;font-size:21px;font-weight:750}
+.im-auth .auth-form {min-width:0;overflow-wrap:anywhere}
+.im-auth .auth-form h2 {font-weight:750}
+.im-auth .auth-form .primary-btn {margin-top:10px}
+.im-auth .auth-form>small[role=status] {color:var(--green);font-size:14px}
+.im-auth .auth-form>a {text-align:center;color:#536963;font-size:14px;margin-top:14px}
+.im-auth .auth-form input#otp {font-size:22px;letter-spacing:.38em;font-variant-numeric:tabular-nums}
+.im-auth #otp::placeholder {font-size:16px;letter-spacing:normal}
+.im-auth-options {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--green);font-size:14px;gap:12px}
+.im-auth-options button {min-height:44px;margin-top:5px}
+@media(max-width:760px){
+  .im-auth .auth-intro {padding:22px 8vw}
+  .im-auth .auth-intro :is(h1,p) {display:none}
+  .im-auth {grid-template-rows:auto 1fr}
+  .im-auth .auth-form {align-self:start;padding:30px 0 56px}
+}
