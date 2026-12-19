@@ -5,7 +5,7 @@ import Link from "next/link";
 import {recordStudy} from "./study-visit";
 import { topics } from "@/lib/java-topics";
 
-export function JavaTest() {
+export function JavaTest({ showFollowup = false }: { showFollowup?: boolean }) {
   const [round, setRound] = useState(topics);
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
@@ -56,6 +56,14 @@ export function JavaTest() {
                 </strong>
                 {current.explanation}
               </p>
+              {showFollowup && (
+                <p>
+                  <strong>面试追问　</strong>
+                  <Link href={"/java/" + current.slug} target="_blank" rel="noopener" prefetch={false}>
+                    <u>{current.followup}</u> ↗
+                  </Link>
+                </p>
+              )}
               <button
                 className="im-btn"
                 onClick={() => {

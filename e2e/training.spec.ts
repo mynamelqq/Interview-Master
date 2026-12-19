@@ -7,6 +7,9 @@ test("public quiz explains answers and can repeat only missed questions", async 
   const result = await page.goto("/");
   expect(result?.headers()["x-robots-tag"]).toBeUndefined();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "index, follow");
+  await expect(page.getByRole("link", { name: /10 个免费专题/ })).toHaveAttribute("href", "#library");
+  await page.locator(".im-options button").first().click();
+  await expect(page.getByRole("link", { name: /重写 equals/ })).toHaveAttribute("href", "/java/collections");
   await page
     .getByRole("link", { name: /免费自测/ })
     .first()

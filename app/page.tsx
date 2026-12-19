@@ -17,13 +17,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
     <PublicFrame>
       <section className="im-hero">
         <div className="im-intro">
-          <strong className="im-beta">独立开发 · Java 后端内测版</strong>
+          <a className="im-beta" href="#library"><strong>{topics.length} 个免费专题 · 从 Java 集合到系统设计 ↓</strong></a>
           <h1>
             Java 后端面试，
             <br />
             这题你怎么答？
           </h1>
-          <p>用 10 道题找到薄弱点，再练习把原因、例子和取舍讲清楚。</p>
+          <p>先用 {topics.length} 道题找出薄弱点。每个专题都有场景示例、面试追问和参考回答。</p>
           <div className="im-actions">
             <Link className="im-btn" href="/quiz">
               免费自测 <span>→</span>
@@ -35,7 +35,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
           <small>自测免登录，结果仅保留在当前页面。</small>
         </div>
         <div className="im-notebook">
-          <JavaTest />
+          <JavaTest showFollowup />
         </div>
       </section>
       <aside className="im-entry">
@@ -54,7 +54,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
       </aside>
       <section id="library" className="im-library">
         <h2>Java 后端核心专题</h2>
-        <p>挑一道你想讲清楚的问题，看看例子和下一轮追问。</p>
+        <p>选一道题，看看实际场景里怎么用，也可以沿着原始资料深入阅读。</p>
         <div>
           {topics.map((t, i) => (
             <Link href={"/java/" + t.slug} key={t.slug}>
