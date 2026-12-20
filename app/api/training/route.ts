@@ -135,6 +135,23 @@ export async function POST(request: Request) {
         { headers: { "Cache-Control": "no-store" } },
       );
     }
+    if (action === "publishPending") {
+      if (!admin) return failure("需要管理员审核", 403);
+      const versions = input.versions;
+      if (!Array.isArray(versions) || !versions.length || versions.length > 100 ||
+          versions.some(v => typeof v !== "string") || new Set(versions).size !== versions.length)
+        return failure("请选择待发布的题目");
+      const pending = bank.filter(q => versions.includes(q.version) && approved(q) === undefined);
+      if (pending.length !== versions.length) return failure("题目或审核状态已变更，请重新加载后核对", 409);
+      // Insert only. Never overwrite a concurrent review or a previous version.
+      const result = await db.from("training_reviews").insert(pending.map(q => ({
+        question_id: q.id, version: q.version, approved: true, reviewer: userId,
+      })));
+      if (result.error) return result.error.code === "23505"
+        ? failure("已有审核记录，请重新加载，改版题请单独发布", 409)
+        : failure("批量发布失败，请重试", 503);
+      return Response.json({ ok: true, published: pending.length });
+    }
     if (action === "launch") {
       if (!admin || !service || !available || !salesEnabled || paymentConfig()?.env !== "live")
         return failure("未正式开售或没有权限", 403);

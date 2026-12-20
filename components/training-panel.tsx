@@ -42,6 +42,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
   const [filter, setFilter] = useState(topics.some((t) => t.slug === topic) ? topic : "");
   const [chosen, setChosen] = useState("");
   const [submitted, setSubmitted] = useState("");
+  const [batch, setBatch] = useState<string[] | null>(null);
   const [now, setNow] = useState(0);
   useEffect(() => {
     let live = true;
@@ -70,6 +71,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
     };
   }, [selected]);
   async function act(action: string, values: object = {}) {
+    setBatch(null);
     setBusy(true);
     setError("");
     try {
@@ -107,6 +109,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
         : due
       : published;
   const list = pool.filter((q) => !filter || q.topic === filter);
+  const pending = review ? list.filter(q => q.approved === undefined) : [];
   const current =
     list.find((q) => q.id === chosen) ??
     list.find((q) => (review ? q.approved === undefined : !q.feedback)) ??
@@ -307,6 +310,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               disabled={busy}
               value={filter}
               onChange={(e) => {
+                setBatch(null);
                 setFilter(e.target.value);
                 setChosen("");
                 setSubmitted("");
@@ -320,6 +324,22 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               ))}
             </select>
           </label>
+          {pending.length > 0 && (
+            <div className="im-actions">
+              {batch ? (
+                <>
+                  <button className="im-btn" disabled={busy} onClick={() => act("publishPending", { versions: batch })}>
+                    确认向所有用户发布 {batch.length} 道题
+                  </button>
+                  <button className="im-outline" disabled={busy} onClick={() => setBatch(null)}>取消</button>
+                </>
+              ) : (
+                <button className="im-outline" disabled={busy} onClick={() => setBatch(pending.map(q => q.version))}>
+                  批量发布当前范围的 {pending.length} 道待审核题
+                </button>
+              )}
+            </div>
+          )}
           {current ? (
             <>
               <label>
