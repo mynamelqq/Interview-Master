@@ -54,9 +54,12 @@ export async function POST(request: Request) {
     }
     const [{ data: reviews, error }, { data: profile, error: profileError }] = await Promise.all([
       db.from("training_reviews").select("question_id,version,approved"),
-      db.from("profiles").select("is_admin").eq("id", userId).single(),
+      db.from("profiles").select("is_admin").eq("id", userId).maybeSingle(),
     ]);
-    if (error || profileError) return failure("训练服务尚未初始化，请稍后再试", 503);
+    if (profileError) return failure("暂时无法读取账号权限，请重试", 503);
+    const tab = typeof input.tab === "string" ? input.tab : null;
+    if (error && !(action === "load" && (tab === "pilot" || tab === "manage" || tab === "pass")))
+      return failure("暂时无法读取题目审核状态，请重试", 503);
     const admin = profile?.is_admin === true;
     const approved = (item: (typeof bank)[number]) =>
       reviews?.find((row) => row.question_id === item.id && row.version === item.version)?.approved as
@@ -64,21 +67,33 @@ export async function POST(request: Request) {
     const published = bank.filter(approved);
     const available = !!(service && environmentModelConfig() && published.length);
     if (action === "load") {
+      const training = !tab || tab === "train" || tab === "due";
       const [signup, balance, history, orders] = await Promise.all([
-        db.from("pilot_signups").select("user_id,feedback").eq("user_id", userId).maybeSingle(),
-        service?.rpc("training_balance", key).single(),
-        service?.rpc("training_latest", { p_user: userId }),
-        service
+        !tab || tab === "pilot" ? db.from("pilot_signups").select("user_id,feedback").eq("user_id", userId).maybeSingle() : null,
+        training ? service?.rpc("training_balance", key).single() : null,
+        training ? service?.rpc("training_latest", { p_user: userId }) : null,
+        !tab || tab === "pass" ? service
           ?.from("training_orders")
           .select("id,starts_at,ends_at,revoked_at,refund_requested_at")
           .eq("user_id", userId)
           .eq("source", "alipay")
           .eq("environment", key.p_env)
           .order("created_at", { ascending: false })
-          .limit(5),
+          .limit(5) : null,
       ]);
-      if (signup.error || balance?.error || history?.error || orders?.error)
-        return failure("训练记录暂时不可用", 503);
+      if (signup?.error) return failure("暂时无法读取报名状态，请重试", 503);
+      const warnings = [
+        admin && training && !service && "服务端未配置 SUPABASE_SERVICE_ROLE_KEY，无法加载额度和复习记录",
+        error && "题目状态暂时无法读取",
+        balance?.error && "点评额度暂时无法读取",
+        history?.error && "复习记录暂时无法读取",
+        orders?.error && "订单暂时无法读取",
+      ].filter(Boolean);
+      if (admin && warnings.length) {
+        const codes = [error, balance?.error, history?.error, orders?.error]
+          .map(issue => issue?.code).filter(code => code && /^[A-Z0-9]{4,12}$/.test(code));
+        if (codes.length) warnings.push("错误码 " + [...new Set(codes)].join(" / "));
+      }
       const questions: Exercise[] = (admin ? bank : published).map((item) => {
         const { id, topic, question, version } = item;
         const last = history?.data?.find(
@@ -100,9 +115,11 @@ export async function POST(request: Request) {
         {
           admin,
           questions,
-          available,
-          joined: !!signup.data,
-          pilotFeedback: signup.data?.feedback,
+          available: available && !balance?.error && !history?.error,
+          warning: warnings.join("，"),
+          historyUnavailable: training && (!service || !!history?.error),
+          joined: !!signup?.data,
+          pilotFeedback: signup?.data?.feedback,
           balance: balance?.data ?? null,
           orders: orders?.data ?? [],
           payment: available && salesEnabled ? (paymentConfig()?.env ?? null) : null,

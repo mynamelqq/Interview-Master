@@ -68,8 +68,14 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
   let joined = false;
   let pilotFeedback = "";
   let answered = false;
+  let firstLoad = true;
   await page.route("**/api/training", async (route) => {
     const input = route.request().postDataJSON();
+    if (firstLoad && input.action === "load") {
+      firstLoad = false;
+      expect(input.tab).toBe("pilot");
+      return route.fulfill({ status: 503, json: { error: "暂时无法读取报名状态，请重试" } });
+    }
     if (input.action === "join") joined = true;
     if (input.action === "feedback") pilotFeedback = input.feedback;
     if (input.action === "leave") joined = false;
@@ -98,6 +104,8 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
     });
   });
   await page.goto("/practice?tab=pilot");
+  await expect(page.getByRole("alert")).toContainText("暂时无法读取报名状态");
+  await page.getByRole("button", { name: "重新加载" }).click();
   await page.getByRole("button", { name: "同意并报名" }).click();
   await page.getByRole("textbox", { name: /最想改进/ }).fill("希望看到更多示例");
   await page.getByRole("button", { name: "提交反馈" }).click();

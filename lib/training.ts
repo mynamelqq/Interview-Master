@@ -56,6 +56,8 @@ export function practiceQueue(items: Exercise[], now = Date.now()) {
 }
 
 export type TrainingState = {
+  warning?: string;
+  historyUnavailable?: boolean;
   questions: Exercise[];
   admin: boolean;
   joined: boolean;

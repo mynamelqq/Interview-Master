@@ -26,7 +26,9 @@ async function send(action: string, values: object = {}) {
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: JSON.stringify({ action, ...values }),
   });
-  const result = await response.json();
+  if (response.status === 401) return null;
+  const result = await response.json().catch(() => null);
+  if (!result) throw new Error("训练接口未返回有效数据（" + response.status + "），请重试");
   if (!response.ok) throw new Error(result.error || "请求失败");
   return result;
 }
@@ -44,15 +46,16 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
   useEffect(() => {
     let live = true;
     const reload = () =>
-      send("load")
+      send("load", { tab: selected })
         .then((result) => {
           if (live) {
             setData(result);
             setNow(Date.now());
           }
         })
-        .catch(() => {
-          if (live) setError("训练服务暂不可用，请稍后刷新。");
+        .catch((cause) => {
+          if (live) setError(cause instanceof Error && !(cause instanceof TypeError)
+            ? cause.message : "未能连接训练服务，请检查网络后重试。");
         });
     const { data: listener } =
       getBrowserClient()?.auth.onAuthStateChange((event) => {
@@ -65,12 +68,12 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
       clearInterval(timer);
       listener?.subscription.unsubscribe();
     };
-  }, []);
+  }, [selected]);
   async function act(action: string, values: object = {}) {
     setBusy(true);
     setError("");
     try {
-      const result = await send(action, values);
+      const result = await send(action, action === "load" ? { tab: selected } : values);
       if (!result) {
         setData(null);
         return;
@@ -79,7 +82,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
         window.location.assign(result.url);
         return;
       }
-      setData(action === "load" ? result : await send("load"));
+      setData(action === "load" ? result : await send("load", { tab: selected }));
       if (action === "answer" && "id" in values && typeof values.id === "string") {
         setSubmitted(values.id);
         setChosen(values.id);
@@ -144,9 +147,13 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
           <p>{data?.payment === "live" ? "已开放购买。" : "目前仅限内测赠送或激活码兑换，暂不收款。"}</p>
         </>
       )}
-      {error && (
+      {(error || data?.warning) && (
         <p role="alert">
-          {error} <button onClick={() => window.location.reload()}>重新加载</button>
+          {error || data?.warning}{" "}
+          <button className="im-outline" disabled={busy} onClick={() => void act("load")}>
+            {busy ? "正在加载…" : "重新加载"}
+          </button>{" "}
+          <Link href="/quiz">免费自测</Link>
         </p>
       )}
       {data === undefined ? (
@@ -163,6 +170,8 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
             <Link href="/quiz">免费自测</Link>
           </div>
         </>
+      ) : selected === "due" && data.historyUnavailable ? (
+        <p>复习列表暂时无法显示，可以先<Link href="/practice">浏览训练题</Link>。</p>
       ) : selected === "pilot" ? (
         data.joined ? (
           <>
@@ -286,7 +295,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
                   " 次点评，" +
                   (data.balance.expires ? "本期至 " + date(data.balance.expires) : "每日免费 3 次") +
                   "。"
-                : "文字点评暂未开放。"}{" "}
+                : data.warning ? "当前只能浏览题目。" : "文字点评暂未开放。"}{" "}
               {selected === "due"
                 ? "按到期时间排序，补齐两项要点后移出复习。"
                 : "遗漏两项 6 小时后复习，遗漏一项 1 天后复习。"}
