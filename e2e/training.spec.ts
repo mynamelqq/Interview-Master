@@ -117,7 +117,7 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
     });
   });
   await page.goto("/practice?tab=pilot");
-  await expect(page.getByRole("alert")).toContainText("暂时无法读取报名状态");
+  await expect(page.getByRole("article").getByRole("alert")).toContainText("暂时无法读取报名状态");
   await page.getByRole("button", { name: "重新加载" }).click();
   await page.getByRole("button", { name: "同意并报名" }).click();
   await page.getByRole("textbox", { name: /最想改进/ }).fill("希望看到更多示例");
