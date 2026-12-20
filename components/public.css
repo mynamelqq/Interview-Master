@@ -379,6 +379,50 @@
 .im-article [role="alert"] {
   color: #ae301b;
 }
+.im-grading {
+  padding: 15px 18px;
+  border: 1px solid #d4ddfa;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.im-grading-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.im-grading-head strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.im-grading-head strong::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 2px solid #c7d2fe;
+  border-top-color: var(--blue);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .im-grading-head strong::before {
+    animation: im-grading-spin 1s linear infinite;
+  }
+}
+@keyframes im-grading-spin {
+  to { transform: rotate(360deg); }
+}
+.im-grading-head span {
+  margin-left: auto;
+  color: var(--blue);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.im-grading small {
+  display: block;
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
 .im-article .im-tabs {
   border-bottom: 1px solid var(--edge);
   padding-bottom: 19px;

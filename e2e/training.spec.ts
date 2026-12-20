@@ -68,6 +68,10 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
   let joined = false;
   let pilotFeedback = "";
   let answered = false;
+  let releaseAnswer!: () => void;
+  const waitForAnswer = new Promise<void>(resolve => { releaseAnswer = resolve; });
+  let submissions = 0;
+  let failResultLoad = true;
   let firstLoad = true;
   await page.route("**/api/training", async (route) => {
     const input = route.request().postDataJSON();
@@ -79,7 +83,16 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
     if (input.action === "join") joined = true;
     if (input.action === "feedback") pilotFeedback = input.feedback;
     if (input.action === "leave") joined = false;
-    if (input.action === "answer") answered = true;
+    if (input.action === "answer") {
+      submissions++;
+      await waitForAnswer;
+      answered = true;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (input.action === "load" && answered && failResultLoad) {
+      failResultLoad = false;
+      return route.fulfill({ status: 503, json: { error: "暂时无法读取记录" } });
+    }
     await route.fulfill({
       json: {
         joined,
@@ -115,7 +128,16 @@ test("signed-in UI shows a graded review and permits withdrawing from the pilot"
   await page.getByRole("link", { name: /薄弱题复习/ }).click();
   await page.getByRole("textbox", { name: "我的回答" }).fill("重试");
   await page.getByRole("button", { name: /提交点评/ }).click();
+  await expect(page.getByText("正在等待 AI 点评")).toBeVisible();
+  await expect(page.getByRole("timer")).toHaveText(/已等待 [1-9]\d* 秒/);
+  await expect(page.getByRole("textbox", { name: "我的回答" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /提交点评/ })).toHaveCount(0);
+  releaseAnswer();
+  await expect(page.getByText(/点评已保存，暂时无法读取/)).toBeVisible();
+  await page.getByRole("button", { name: "读取已保存的点评" }).click();
   await expect(page.getByText(/已覆盖关键点/)).toBeVisible();
+  await expect(page.getByRole("timer")).toHaveCount(0);
+  expect(submissions).toBe(1);
   await page.getByRole("button", { name: "返回到期列表" }).click();
   await expect(page.getByText(/当前没有到期/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

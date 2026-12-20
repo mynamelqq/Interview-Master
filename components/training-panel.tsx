@@ -2,7 +2,7 @@
 
 import { MemberCenter } from "./member-center";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getBrowserClient } from "@/lib/supabase";
 import { topics } from "@/lib/java-topics";
 import { practiceQueue, type Exercise, type TrainingState } from "@/lib/training";
@@ -18,11 +18,38 @@ const sections = {
 const date = (value: string) => new Date(value).toLocaleString("zh-CN", { hour12: false });
 const title = (slug: string) => topics.find((t) => t.slug === slug)?.title;
 
+function GradingStatus({ saved }: { saved: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    card.current?.scrollIntoView({ block: "nearest" });
+    const start = performance.now();
+    const timer = window.setInterval(() => {
+      setSeconds(Math.floor((performance.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="im-grading" ref={card}>
+      <div className="im-grading-head">
+        <strong role="status">{saved ? "点评已保存，正在读取结果" : "正在等待 AI 点评"}</strong>
+        <span role="timer">已等待 {seconds} 秒</span>
+      </div>
+      <small>
+        {saved ? "无需再次提交，结果会显示在这里。" : seconds >= 30
+          ? "这次等待稍长，仍在等待服务返回。请保持页面打开，无需重复提交。"
+          : "点评可能需要约 30 秒。请保持页面打开，完成后会在这里显示要点和追问。"}
+      </small>
+    </div>
+  );
+}
+
 async function send(action: string, values: object = {}) {
   const token = (await getBrowserClient()?.auth.getSession())?.data.session?.access_token;
   if (!token) return null;
   const response = await fetch("/api/training", {
     method: "POST",
+    signal: action === "answer" ? AbortSignal.timeout(70000) : action === "load" ? AbortSignal.timeout(25000) : undefined,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: JSON.stringify({ action, ...values }),
   });
@@ -38,6 +65,8 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
   const [data, setData] = useState<TrainingState | null>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [grading, setGrading] = useState<"waiting" | "saved" | null>(null);
+  const [pendingResult, setPendingResult] = useState("");
   const [experience, setExperience] = useState("1～3 年");
   const [filter, setFilter] = useState(topics.some((t) => t.slug === topic) ? topic : "");
   const [chosen, setChosen] = useState("");
@@ -71,6 +100,10 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
     };
   }, [selected]);
   async function act(action: string, values: object = {}) {
+    if (busy) return;
+    const answerId = action === "answer" && "id" in values && typeof values.id === "string" ? values.id : "";
+    if (answerId) setGrading("waiting");
+    let savedId = pendingResult;
     setBatch(null);
     setBusy(true);
     setError("");
@@ -84,16 +117,30 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
         window.location.assign(result.url);
         return;
       }
-      setData(action === "load" ? result : await send("load", { tab: selected }));
-      if (action === "answer" && "id" in values && typeof values.id === "string") {
-        setSubmitted(values.id);
-        setChosen(values.id);
+      if (answerId) {
+        savedId = answerId;
+        setPendingResult(answerId);
+        setGrading("saved");
+      }
+      const next: TrainingState | null = action === "load" ? result : await send("load", { tab: selected });
+      if (savedId && next && !next.questions.some(q => q.id === savedId && q.feedback)) {
+        throw new Error("暂时无法读取最新点评");
+      }
+      setData(next);
+      if (savedId && next) {
+        setSubmitted(savedId);
+        setChosen(savedId);
+        setPendingResult("");
       }
       setNow(Date.now());
       if (action === "review") setChosen("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "请求失败，请稍后重试");
+      setError(savedId ? "点评已保存，暂时无法读取结果。请重新加载，无需再次提交。"
+        : answerId && (e instanceof TypeError || (e instanceof Error && e.name === "TimeoutError"))
+          ? "未能确认点评结果。请先重新加载，检查最近一次点评。"
+        : e instanceof Error ? e.message : "请求失败，请稍后重试");
     } finally {
+      setGrading(null);
       setBusy(false);
     }
   }
@@ -307,7 +354,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
           <label>
             选择专题
             <select
-              disabled={busy}
+              disabled={busy || !!pendingResult}
               value={filter}
               onChange={(e) => {
                 setBatch(null);
@@ -345,7 +392,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               <label>
                 选择题目
                 <select
-                  disabled={busy}
+                  disabled={busy || !!pendingResult}
                   value={current.id}
                   onChange={(e) => {
                     setChosen(e.target.value);
@@ -368,7 +415,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
                   ))}
                 </select>
               </label>
-              {submitted === current.id && (
+              {submitted === current.id && !grading && !pendingResult && (
                 <p role="status">
                   本次点评已保存。
                   {selected === "due" && (
@@ -387,6 +434,8 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               <ExercisePanel
                 key={current.id + selected}
                 item={current}
+                grading={grading}
+                pendingResult={!!pendingResult}
                 busy={busy}
                 review={!!review}
                 act={act}
@@ -407,12 +456,16 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
 
 function ExercisePanel({
   item,
+  grading,
+  pendingResult,
   review,
   busy,
   enabled,
   act,
 }: {
   item: Exercise;
+  grading: "waiting" | "saved" | null;
+  pendingResult: boolean;
   review: boolean;
   busy: boolean;
   enabled: boolean;
@@ -455,19 +508,25 @@ function ExercisePanel({
             rows={6}
             maxLength={2000}
             value={answer}
-            disabled={busy}
+            disabled={busy || pendingResult}
             onChange={(e) => setAnswer(e.target.value)}
             placeholder="先给结论，再讲原因、例子和取舍…"
           />
           <small>回答将发送给 AI 服务，仅保存点评及其中的回答摘录。请勿输入个人信息或公司机密。</small>
-          <button
-            className="im-btn"
-            disabled={busy || !enabled || !answer.trim()}
-            onClick={() => act("answer", { ...key, answer })}
-          >
-            {busy ? "正在点评…" : "提交点评 · 1 次"}
-          </button>
-          {item.feedback && (
+          {grading ? <GradingStatus saved={grading === "saved"} /> : pendingResult ? (
+            <button className="im-outline" disabled={busy} onClick={() => act("load", {})}>
+              {busy ? "正在读取…" : "读取已保存的点评"}
+            </button>
+          ) : (
+            <button
+              className="im-btn"
+              disabled={busy || !enabled || !answer.trim()}
+              onClick={() => act("answer", { ...key, answer })}
+            >
+              提交点评 · 1 次
+            </button>
+          )}
+          {!grading && !pendingResult && item.feedback && (
             <section aria-live="polite">
               <h2>最近一次 AI 点评</h2>
               {item.feedback.checks.map((c, i) => (
