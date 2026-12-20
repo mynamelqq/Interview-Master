@@ -90,6 +90,14 @@ export async function POST(request: Request) {
         orders?.error && "订单暂时无法读取",
       ].filter(Boolean);
       if (admin && warnings.length) {
+        const failures = [balance, history, orders].filter(result => result?.error);
+        if (failures.some(result => result?.status === 401 || /invalid api key/i.test(result?.error?.message ?? ""))) {
+          warnings.push("Supabase 拒绝了服务端认证，请核对生产环境 SUPABASE_SERVICE_ROLE_KEY 是否为本项目有效的服务端密钥");
+        } else if (failures.some(result => result?.status === 403)) {
+          warnings.push("服务端数据库权限不足，请检查密钥角色与函数授权");
+        } else if (failures.length) {
+          warnings.push("服务端请求状态 " + [...new Set(failures.map(result => result?.status || "连接失败"))].join(" / "));
+        }
         const codes = [error, balance?.error, history?.error, orders?.error]
           .map(issue => issue?.code).filter(code => code && /^[A-Z0-9]{4,12}$/.test(code));
         if (codes.length) warnings.push("错误码 " + [...new Set(codes)].join(" / "));
