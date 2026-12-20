@@ -8,8 +8,12 @@ test("public quiz explains answers and can repeat only missed questions", async 
   expect(result?.headers()["x-robots-tag"]).toBeUndefined();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "index, follow");
   await expect(page.getByRole("link", { name: /10 个免费专题/ })).toHaveAttribute("href", "#library");
+  await page.getByRole("link", { name: "看 AI 点评示例" }).click();
+  await expect(page.locator("#feedback h2")).toBeInViewport();
+  await expect(page.getByText("试答一题 · 不计分")).toBeVisible();
   await page.locator(".im-options button").first().click();
   await expect(page.getByRole("link", { name: /重写 equals/ })).toHaveAttribute("href", "/java/collections");
+  await expect(page.getByRole("link", { name: /开始 10 题自测/ })).toHaveAttribute("href", "/quiz");
   await page
     .getByRole("link", { name: /免费自测/ })
     .first()

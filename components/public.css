@@ -402,7 +402,7 @@
   .im-public .im-hero {
     grid-template-columns: 1fr;
     gap: 43px;
-    padding: 44px max(5%, (100% - 610px)/2) 55px;
+    padding: 28px max(5%, (100% - 610px)/2) 36px;
   }
   .im-intro p {
     max-width: none;
@@ -504,6 +504,8 @@
   margin-top: 6px;
 }
 .im-method {
+  scroll-margin-top: 24px;
+  overflow-wrap: anywhere;
   grid-template-columns: 1fr 1fr;
   padding: 40px;
   gap: 6%;

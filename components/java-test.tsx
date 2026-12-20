@@ -5,12 +5,20 @@ import Link from "next/link";
 import {recordStudy} from "./study-visit";
 import { topics } from "@/lib/java-topics";
 
-export function JavaTest({ showFollowup = false }: { showFollowup?: boolean }) {
+const sample = {
+  ...topics.find(topic => topic.slug === "collections")!,
+  question: "用用户对象做 HashMap 的键，改了昵称后为什么可能查不到值？",
+  choices: ["修改昵称会删除条目", "昵称参与了哈希计算", "HashMap 会定期清空"],
+  correct: 1,
+  explanation: "如果昵称参与 hashCode()，改名后查找可能走到另一个桶。用不变的用户 ID 作键更稳妥。",
+};
+
+export function JavaTest({ preview = false }: { preview?: boolean }) {
   const [round, setRound] = useState(topics);
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
   const [misses, setMisses] = useState<typeof topics>([]);
-  const current = round[index];
+  const current = preview ? sample : round[index];
   function restart(weakOnly: boolean) {
     setRound(weakOnly ? misses : topics);
     setIndex(0);
@@ -24,10 +32,10 @@ export function JavaTest({ showFollowup = false }: { showFollowup?: boolean }) {
           <div className="im-test-meta">
             <strong>{current.title}</strong>
             <span>
-              第 {index + 1} / {round.length} 题
+              {preview ? "试答一题 · 不计分" : `第 ${index + 1} / ${round.length} 题`}
             </span>
           </div>
-          <progress value={index + 1} max={round.length} aria-label="自测进度" />
+          {!preview && <progress value={index + 1} max={round.length} aria-label="自测进度" />}
           <h2>{current.question}</h2>
           <div className="im-options">
             {current.choices.map((label, i) => (
@@ -56,25 +64,29 @@ export function JavaTest({ showFollowup = false }: { showFollowup?: boolean }) {
                 </strong>
                 {current.explanation}
               </p>
-              {showFollowup && (
-                <p>
-                  <strong>面试追问　</strong>
-                  <Link href={"/java/" + current.slug} target="_blank" rel="noopener" prefetch={false}>
-                    <u>{current.followup}</u> ↗
-                  </Link>
-                </p>
+              {preview ? (
+                <>
+                  <p>
+                    <strong>面试追问　</strong>
+                    <Link href={"/java/" + current.slug} target="_blank" rel="noopener" prefetch={false}>
+                      <u>{current.followup}</u> ↗
+                    </Link>
+                  </p>
+                  <Link className="im-btn" href="/quiz">开始 {topics.length} 题自测 →</Link>
+                </>
+              ) : (
+                <button
+                  className="im-btn"
+                  onClick={() => {
+                    if (choice !== current.correct) setMisses([...misses, current]);
+                    setChoice(null);
+                    if (index + 1 === topics.length) void recordStudy(true);
+                    setIndex(index + 1);
+                  }}
+                >
+                  {index + 1 === round.length ? "查看结果" : "下一题"}
+                </button>
               )}
-              <button
-                className="im-btn"
-                onClick={() => {
-                  if (choice !== current.correct) setMisses([...misses, current]);
-                  setChoice(null);
-                  if(index+1===topics.length) void recordStudy(true);
-                  setIndex(index + 1);
-                }}
-              >
-                {index + 1 === round.length ? "查看结果" : "下一题"}
-              </button>
             </>
           )}
         </>
