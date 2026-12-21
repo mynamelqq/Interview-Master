@@ -33,6 +33,27 @@ test("visual center extracts a fenced Java flowchart before trailing instruction
   assert.equal(isMermaidBlock("less", response), true);
 });
 
+test("PFAIL flowcharts retain labeled branches and dotted edges before trailing prose", () => {
+  const chart = `flowchart TD
+    A[目标节点超过 cluster-node-timeout 未收到有效响应] --> B[本节点可标记目标为 PFAIL]
+    B --> C[通过 Gossip 传播 PFAIL 报告]
+    C --> D[主节点收集其他主节点的有效报告]
+    D --> E{报告来自负责槽的主节点，且达到有效主节点数的多数门槛？}
+    E -- 否 --> F[维持主观怀疑，继续观察与交换信息]
+    E -- 是 --> G[将目标标记为 FAIL]
+    G --> H[广播 FAIL，启动故障转移流程]
+    B -. 单节点判断 .-> I[PFAIL 不等于集群确认故障]
+    E -. 多数门槛 .-> J[只有满足报告条件才确认 FAIL]`;
+  const annotated = chart + "\n\n节点超过超时后可以由单个节点先标记 PFAIL；报告经 Gossip 传播。\n这个也是";
+  for (const source of [annotated, "```css\n" + annotated + "\n```", "```mermaid\n" + annotated + "\n```"]) {
+    assert.equal(isMermaidBlock("css", source), true);
+    assert.equal(prepareMermaidSource(source), chart);
+  }
+  const more = chart + "\n\n节点甲 --> 节点乙[确认故障。]\n\nstyle B fill:#fff";
+  assert.equal(prepareMermaidSource(more), more);
+  assert.equal(isMermaidBlock("css", ".box { color: red; }"), false);
+});
+
 test("preserves special node shapes and non-flowchart code", () => {
   const source = 'graph LR\n A[(DB)] --> B[[run()]] --> C["call()"]';
   assert.equal(prepareMermaidSource(source), source);
