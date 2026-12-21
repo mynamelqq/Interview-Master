@@ -16,7 +16,7 @@ import { extractMermaid, topicApprovals } from "@/lib/visual-enhancement";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MermaidDiagram } from "@/components/mermaid-diagram";
 import { ModelGroupPicker, type ModelGroupDraft } from "@/components/model-group-picker";
-import { TopicPagePicker } from "@/components/topic-page-picker";
+import { orderedTopics, TopicPagePicker } from "@/components/topic-page-picker";
 
 type VisualJob = { id: string; visual_id: string | null; scan_mode: string; status: string; scanned_topics: number; suggested_count: number; error_message: string | null; created_at: string };
 type ScanMode = "topic" | "library" | "mermaid";
@@ -122,17 +122,19 @@ export function VisualCenter() {
     setLoading(true);
     try {
       const { data: pointRows, error: pointError } = await db.from("knowledge_points").select("id,title,content_md").eq("topic_id", id).not("parent_id", "is", null).order("sort_order");
+      if (currentTopicRef.current !== id) return;
       if (pointError) throw pointError;
       const loadedPoints = pointRows || [];
       setPoints(loadedPoints);
       setManualPointId(current => loadedPoints.some(point => point.id === current) ? current : loadedPoints[0]?.id || "");
       const { data: visualRows, error: visualError } = await db.from("knowledge_point_visuals").select("*").eq("topic_id", id).order("sort_order");
+      if (currentTopicRef.current !== id) return;
       if (visualError) throw visualError;
       const next = (visualRows || []) as Visual[];
       setVisuals(next);
       setDrafts(Object.fromEntries(next.map(visual => [visual.id, visual.source_content])));
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "读取专题失败"); }
-    finally { setLoading(false); }
+    } catch (caught) { if (currentTopicRef.current === id) setError(caught instanceof Error ? caught.message : "读取专题失败"); }
+    finally { if (currentTopicRef.current === id) setLoading(false); }
   }, []);
 
   const refreshVisuals = useCallback(async (id: string) => {
@@ -224,7 +226,24 @@ export function VisualCenter() {
     return () => window.clearInterval(timer);
   }, [access, hasRunningJobs, runningHere, topicId, refreshVisuals, loadJobs]);
 
-  const selected = topics.find(topic => topic.id === topicId);
+  const navigationTopics = useMemo(() => orderedTopics(topics), [topics]);
+  const topicIndex = navigationTopics.findIndex(topic => topic.id === topicId);
+  const selected = navigationTopics[topicIndex];
+  const previousTopic = navigationTopics[topicIndex - 1];
+  const nextTopic = topicIndex >= 0 ? navigationTopics[topicIndex + 1] : undefined;
+
+  function switchTopic(id: string) {
+    if (busy || id === topicId) return;
+    currentTopicRef.current = id;
+    setTopicId(id);
+    setReviewPage(0);
+    setPoints([]);
+    setVisuals([]);
+    setManualPrompt("");
+    setProgress("");
+    setReviewNotice("");
+    setError("");
+  }
   const occupied = useMemo(() => new Set(visuals.map(visual => visual.knowledge_point_id)), [visuals]);
   const mermaidCount = useMemo(() => points.filter(point => extractMermaid(point.content_md || "").length).length, [points]);
   const approvedCount = useMemo(() => visuals.filter(visual => visual.status === "approved").length, [visuals]);
@@ -240,6 +259,19 @@ export function VisualCenter() {
   const batchPageCount = Math.max(1, Math.ceil(visibleTopicChoices.length / 12));
   const currentBatchPage = Math.min(batchPage, batchPageCount - 1);
   const pagedTopicChoices = visibleTopicChoices.slice(currentBatchPage * 12, (currentBatchPage + 1) * 12);
+
+  const pageSelected = pagedTopicChoices.filter(topic => selectedTopicIds.has(topic.id)).length;
+
+  function selectRows(rows: { id: string }[], checked: boolean) {
+    setSelectedTopicIds(current => {
+      const next = new Set(current);
+      for (const { id } of rows) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
 
   const canScan = modelGroupsStatus === "loaded" && !!selectedModelGroupId;
   const canGenerateImage = imageModelGroupsStatus === "loaded" && !!selectedImageModelGroupId;
@@ -557,7 +589,16 @@ export function VisualCenter() {
   if (access === "denied") return <main className="visual-center visual-state"><h1>视觉增强中心</h1><p>请以管理员身份登录后使用。</p><Link href="/workspace">返回学习首页</Link></main>;
   return <main className="visual-center">
     <header className="visual-header"><Link href="/workspace" className="visual-back">← 返回工作空间</Link><div><p>内容工作区</p><h1>视觉增强中心</h1><span>扫描建议后审核图表；图片生成成功后自动发布。</span></div></header>
-    <div className="visual-toolbar"><span className="visual-topic-label">当前专题</span><TopicPagePicker topics={topics} value={topicId} disabled={!!busy} onChange={id => { setTopicId(id); setProgress(""); setReviewNotice(""); }} />{selected && <Link href={`/knowledge/${selected.id}`}>查看专题</Link>}</div>
+    <div className="visual-toolbar">
+      <span className="visual-topic-label">当前专题</span>
+      <TopicPagePicker topics={topics} value={topicId} disabled={!!busy} onChange={switchTopic} />
+      <nav className="visual-topic-nav" aria-label="切换专题">
+        <button type="button" disabled={!!busy || !previousTopic} title={previousTopic?.title} onClick={() => previousTopic && switchTopic(previousTopic.id)}>上一个专题</button>
+        <span>{topicIndex + 1} / {topics.length}</span>
+        <button type="button" disabled={!!busy || !nextTopic} title={nextTopic?.title} onClick={() => nextTopic && switchTopic(nextTopic.id)}>下一个专题</button>
+      </nav>
+      {selected && <Link href={`/knowledge/${selected.id}`}>查看专题</Link>}
+    </div>
     {error && <div className="visual-error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
     {selected ? <>
       <section className="visual-overview" aria-label="专题视觉概况"><div><h2>{selected.title}</h2><p>图示和知识正文分开保存，审核通过后才会出现在阅读页。</p></div><dl><div><dt>知识点</dt><dd>{points.length}</dd></div><div><dt>已有 Mermaid</dt><dd>{mermaidCount}</dd></div><div><dt>待审核</dt><dd>{pendingCount}</dd></div><div><dt>已通过</dt><dd>{approvedCount}</dd></div><div><dt>未通过</dt><dd>{rejectedCount}</dd></div></dl></section>
@@ -580,7 +621,52 @@ export function VisualCenter() {
             </div>
           </div>;
         })}
-        {pickerMode && <div className="visual-scan-picker"><div className="visual-picker-heading"><h3>{pickerMode === "library" ? "选择要扫描的专题" : "选择要优化 Mermaid 的专题"}</h3><span>已选 {selectedTopicIds.size} / {topics.length}</span></div><p>已扫描或已有图示的专题默认不选；需要重新分析时可手动勾选。</p><input type="search" aria-label="搜索专题" placeholder="搜索专题名称" value={topicSearch} onChange={event => { setTopicSearch(event.target.value); setBatchPage(0); }} /><div className="visual-picker-controls"><button type="button" onClick={() => setSelectedTopicIds(new Set(topics.filter(topic => !scannedTopicIds.has(topic.id) && (pickerMode === "mermaid" || !topicsWithVisuals.has(topic.id))).map(topic => topic.id)))}>选择未扫描专题</button><button type="button" onClick={() => setSelectedTopicIds(new Set())}>清空选择</button></div><div className="visual-picker-list">{pagedTopicChoices.map(topic => { const record = scanRecords.find(item => item.topic_id === topic.id && item.scan_mode === (pickerMode === "mermaid" ? "mermaid" : "general")); const hasVisuals = topicsWithVisuals.has(topic.id); return <label key={topic.id}><input type="checkbox" checked={selectedTopicIds.has(topic.id)} onChange={event => setSelectedTopicIds(current => { const next = new Set(current); if (event.target.checked) next.add(topic.id); else next.delete(topic.id); return next; })} /><span>{topic.title}</span><small>{record ? `已扫描 · ${new Date(record.scanned_at).toLocaleDateString("zh-CN")} · ${record.suggestion_count} 条建议` : hasVisuals ? "已有图示" : "未扫描"}</small></label>; })}{!visibleTopicChoices.length && <p>没有匹配的专题。</p>}</div><div className="visual-list-pagination"><span>匹配 {visibleTopicChoices.length} 个 · 第 {currentBatchPage + 1} / {batchPageCount} 页</span><div><button type="button" disabled={currentBatchPage === 0} onClick={() => setBatchPage(currentBatchPage - 1)}>上一页</button><button type="button" disabled={currentBatchPage >= batchPageCount - 1} onClick={() => setBatchPage(currentBatchPage + 1)}>下一页</button></div></div><div className="visual-picker-footer"><button type="button" onClick={() => setPickerMode(null)}>取消</button><button type="button" disabled={!selectedTopicIds.size || !!busy || !canScan} onClick={() => void scan(pickerMode, [...selectedTopicIds])}>开始扫描 {selectedTopicIds.size} 个专题</button></div></div>}
+        {pickerMode && <div className="visual-scan-picker">
+          <div className="visual-picker-heading">
+            <h3>{pickerMode === "library" ? "选择要扫描的专题" : "选择要优化 Mermaid 的专题"}</h3>
+            <span>已选 {selectedTopicIds.size} / {topics.length}</span>
+          </div>
+          <p>全选本页会包含已扫描或已有图示的专题。翻页和搜索会保留已选项。</p>
+          <input type="search" aria-label="搜索专题" placeholder="搜索专题名称" value={topicSearch} onChange={event => { setTopicSearch(event.target.value); setBatchPage(0); }} />
+          <div className="visual-picker-controls">
+            <label>
+              <input type="checkbox" disabled={!pagedTopicChoices.length}
+                checked={pageSelected > 0 && pageSelected === pagedTopicChoices.length}
+                ref={input => { if (input) input.indeterminate = pageSelected > 0 && pageSelected < pagedTopicChoices.length; }}
+                onChange={event => selectRows(pagedTopicChoices, event.target.checked)} />
+              全选本页（{pageSelected}/{pagedTopicChoices.length}）
+            </label>
+            <button type="button" onClick={() => setSelectedTopicIds(new Set(topics.filter(topic => !scannedTopicIds.has(topic.id) && (pickerMode === "mermaid" || !topicsWithVisuals.has(topic.id))).map(topic => topic.id)))}>选择未扫描专题</button>
+            <button type="button" onClick={() => setSelectedTopicIds(new Set())}>清空选择</button>
+          </div>
+          <div className="visual-picker-list" key={`${topicSearch}:${currentBatchPage}`}>
+            {pagedTopicChoices.map(topic => {
+              const record = scanRecords.find(item => item.topic_id === topic.id && item.scan_mode === (pickerMode === "mermaid" ? "mermaid" : "general"));
+              return <label key={topic.id}>
+                <input type="checkbox" checked={selectedTopicIds.has(topic.id)} onChange={event => selectRows([topic], event.target.checked)} />
+                <span>{topic.title}</span>
+                <small>{record ? `已扫描 · ${new Date(record.scanned_at).toLocaleDateString("zh-CN")} · ${record.suggestion_count} 条建议` : topicsWithVisuals.has(topic.id) ? "已有图示" : "未扫描"}</small>
+              </label>;
+            })}
+            {!visibleTopicChoices.length && <p>没有匹配的专题。</p>}
+          </div>
+          <nav className="visual-list-pagination visual-batch-nav" aria-label="扫描专题分页">
+            <span>匹配 {visibleTopicChoices.length} 个 · 共 {batchPageCount} 页</span>
+            <div>
+              <button type="button" disabled={!currentBatchPage} onClick={() => setBatchPage(0)}>首页</button>
+              <button type="button" disabled={!currentBatchPage} onClick={() => setBatchPage(currentBatchPage - 1)}>上一页</button>
+              <select aria-label="跳转到指定页" disabled={batchPageCount === 1} value={currentBatchPage} onChange={event => setBatchPage(Number(event.target.value))}>
+                {Array.from({ length: batchPageCount }, (_, page) => <option key={page} value={page}>第 {page + 1} 页</option>)}
+              </select>
+              <button type="button" disabled={currentBatchPage >= batchPageCount - 1} onClick={() => setBatchPage(currentBatchPage + 1)}>下一页</button>
+              <button type="button" disabled={currentBatchPage >= batchPageCount - 1} onClick={() => setBatchPage(batchPageCount - 1)}>末页</button>
+            </div>
+          </nav>
+          <div className="visual-picker-footer">
+            <button type="button" onClick={() => setPickerMode(null)}>取消</button>
+            <button type="button" disabled={!selectedTopicIds.size || !!busy || !canScan} onClick={() => void scan(pickerMode, [...selectedTopicIds])}>开始扫描 {selectedTopicIds.size} 个专题</button>
+          </div>
+        </div>}
         {progress && <p className="visual-progress" role="status">{progress}</p>}
       </section>
       <section className="visual-manual"><div><h2>生成手绘讲解图</h2><p>选择一个知识点，描述需要解释的结构或流程。提交后可继续操作页面；生成成功会自动通过审核。</p></div><ModelGroupPicker groups={imageModelGroups} selectedId={selectedImageModelGroupId} status={imageModelGroupsStatus} label="视觉模型分组" description="手绘讲解图与图片建议生成使用所选视觉模型配置" drawerCategory="视觉模型配置" namePlaceholder="例如：手绘生图" urlPlaceholder="https://dashscope.aliyuncs.com 或 https://example.com/v1" modelPlaceholder="例如：qwen-image-2.1-pro" disabled={!!busy} onSelect={selectImageModelGroup} onSave={draft => saveModelGroupByKind("image", draft)} /><div className="visual-manual-fields"><select aria-label="选择知识点" value={manualPointId} onChange={event => setManualPointId(event.target.value)}>{points.map(point => <option key={point.id} value={point.id}>{point.title}</option>)}</select><textarea aria-label="图片描述" placeholder="例如：画出 Redis AOF 写入、缓冲区、刷盘的先后关系；手绘讲解风，箭头清晰，不添加正文以外的机制。" value={manualPrompt} onChange={event => setManualPrompt(event.target.value)} rows={3} /><button disabled={!!busy || !canGenerateImage || !manualPointId || !manualPrompt.trim()} onClick={() => void createImage()}>{busy === "create" ? "提交中…" : "生成图片"}</button></div></section>

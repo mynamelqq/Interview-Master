@@ -12,6 +12,10 @@ type Props = {
   onChange: (topicId: string) => void;
 };
 
+export function orderedTopics(topics: Props["topics"]) {
+  return [...topics].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.title.localeCompare(b.title, "zh-CN"));
+}
+
 export function TopicPagePicker({ topics, value, disabled = false, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -20,7 +24,8 @@ export function TopicPagePicker({ topics, value, disabled = false, onChange }: P
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = topics.find(topic => topic.id === value);
-  const matches = useMemo(() => topics.filter(topic => topic.title.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.title.localeCompare(b.title, "zh-CN")), [topics, query]);
+  const ordered = useMemo(() => orderedTopics(topics), [topics]);
+  const matches = useMemo(() => ordered.filter(topic => topic.title.toLowerCase().includes(query.trim().toLowerCase())), [ordered, query]);
   const pageCount = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const visible = matches.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
@@ -59,7 +64,7 @@ export function TopicPagePicker({ topics, value, disabled = false, onChange }: P
     <button type="button" className="topic-page-trigger" aria-label="选择当前专题" aria-expanded={open} aria-controls="topic-page-options" disabled={disabled || !topics.length} onClick={() => {
       if (!open) {
         setQuery("");
-        const selectedIndex = matches.findIndex(topic => topic.id === value);
+        const selectedIndex = ordered.findIndex(topic => topic.id === value);
         changePage(selectedIndex >= 0 ? Math.floor(selectedIndex / PAGE_SIZE) : 0);
       }
       setOpen(current => !current);

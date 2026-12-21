@@ -50,3 +50,18 @@
 .visual-list-pagination{margin-top:2px}
 .topic-page-footer{flex-wrap:wrap}.topic-page-footer div{align-items:center;flex-wrap:wrap}.topic-page-footer label{white-space:nowrap}.topic-page-footer input{width:48px;padding:5px 3px;border:1px solid #cbd5e1;border-radius:5px;text-align:center;font-size:11px}
 @media(max-width:760px){.visual-center{padding:22px 18px 70px}.visual-center h1{font-size:30px}.visual-overview{display:block;padding:20px}.visual-overview dl{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:22px}.visual-manual-fields{grid-template-columns:1fr}.visual-toolbar{flex-wrap:wrap}.visual-toolbar select{flex-basis:100%;max-width:none}.visual-toolbar .topic-page-picker{flex-basis:100%;max-width:none;order:3}.topic-page-popover{min-width:0}.visual-row{padding:18px}.visual-history time{margin-left:0}.visual-scan-picker{padding:14px}.visual-picker-list label{align-items:flex-start;flex-wrap:wrap}.visual-picker-list span{flex-basis:calc(100% - 28px)}.visual-picker-list small{margin-left:26px}}
+.visual-topic-nav,.visual-picker-controls label{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:13px}
+.visual-topic-nav span{font-size:12px;color:#526176;font-variant-numeric:tabular-nums}
+.visual-topic-nav button,.visual-batch-nav select{border:1px solid #cbdcf5;border-radius:6px;background:white;color:#285caa;padding:8px 10px;font-size:12px}
+.visual-topic-nav button:enabled:hover,.visual-batch-nav button:enabled:hover{background:#edf4ff}
+.visual-picker-controls,.visual-picker-heading,.visual-batch-nav,.visual-batch-nav div{flex-wrap:wrap}
+.visual-picker-controls label{margin-right:auto;cursor:pointer;font-weight:600}
+.visual-picker-controls input{margin:0;accent-color:#3978e8}
+.visual-batch-nav select{padding:5px 7px}
+@media(max-width:760px){
+  .visual-topic-nav{order:4;width:100%;justify-content:space-between}
+  .visual-toolbar a{margin-left:auto}
+  .visual-scan-picker{padding:12px}
+  .visual-batch-nav div{width:100%;justify-content:space-between;gap:3px}
+  .visual-batch-nav button,.visual-batch-nav select{padding:8px 4px;font-size:11px}
+}
