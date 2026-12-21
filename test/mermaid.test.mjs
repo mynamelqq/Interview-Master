@@ -14,6 +14,25 @@ test("flowcharts quote Java method calls even when fenced as less", () => {
   assert.equal(prepareMermaidSource(fixed), fixed);
 });
 
+test("visual center extracts a fenced Java flowchart before trailing instructions and repairs calls", () => {
+  const response = [
+    "```mermaid",
+    "flowchart TD",
+    "    A[Java 8 接口增强] --> B{调用或继承的成员类型}",
+    "    B -->|默认方法 default| H[使用 接口名.super.方法名()]",
+    "    B -->|静态方法 static| K[只能使用 接口名.方法名() 调用]",
+    "```",
+    "要求：默认方法分支使用两个清晰阶段。不要扩展",
+  ].join("\r\n");
+  const fixed = prepareMermaidSource(response);
+  assert.match(fixed, /^flowchart TD/);
+  assert.ok(fixed.includes('H["使用 接口名.super.方法名()"]'));
+  assert.ok(fixed.endsWith('K["只能使用 接口名.方法名() 调用"]'));
+  assert.equal(prepareMermaidSource("````less\n" + response + "\n````"), fixed);
+  assert.equal(prepareMermaidSource(fixed), fixed);
+  assert.equal(isMermaidBlock("less", response), true);
+});
+
 test("preserves special node shapes and non-flowchart code", () => {
   const source = 'graph LR\n A[(DB)] --> B[[run()]] --> C["call()"]';
   assert.equal(prepareMermaidSource(source), source);
