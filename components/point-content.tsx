@@ -5,5 +5,5 @@ import { withoutMermaid } from "@/lib/visual-enhancement";
 
 export const PointContent = memo(function PointContent({ content, hideMermaid = false }: { content: string; hideMermaid?: boolean }) {
   const { reference } = readCardContent(content);
-  return <MarkdownContent content={hideMermaid ? withoutMermaid(reference) : reference} prose />;
+  return <MarkdownContent content={hideMermaid ? withoutMermaid(reference) : reference} reading />;
 });

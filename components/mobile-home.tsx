@@ -3,7 +3,7 @@
 import type { PointRecommendation } from "@/lib/point-recommendations";
 import type { Topic } from "@/lib/types";
 
-export function MobileHome({ recommendation, recommendations, topics, continueTopic, continuePoint, topicCount, favoriteCount, savedCount, draftCount, activeJobCount, canManage, offline, loading, recommendationStatus, canMore, categoryName, onRead, onPointRead, onCards, onContinue, onRandomTopic, onMore, onLibrary, onFavorites, onNotes, onDrafts, onTasks, onCreate }: {
+export function MobileHome({ recommendation, recommendations, topics, continueTopic, continuePoint, topicCount, favoriteCount, savedCount, activeJobCount, canManage, offline, loading, recommendationStatus, canMore, categoryName, onRead, onPointRead, onCards, onContinue, onRandomTopic, onMore, onLibrary, onFavorites, onNotes, onTasks, onCreate }: {
   recommendation: Topic | null;
   recommendations: PointRecommendation[];
   topics: Topic[];
@@ -12,7 +12,6 @@ export function MobileHome({ recommendation, recommendations, topics, continueTo
   topicCount: number;
   favoriteCount: number;
   savedCount: number;
-  draftCount: number;
   activeJobCount: number;
   canManage: boolean;
   offline: boolean;
@@ -29,7 +28,6 @@ export function MobileHome({ recommendation, recommendations, topics, continueTo
   onLibrary: () => void;
   onFavorites: () => void;
   onNotes: () => void;
-  onDrafts: () => void;
   onTasks: () => void;
   onCreate: () => void;
 }) {
@@ -62,6 +60,6 @@ export function MobileHome({ recommendation, recommendations, topics, continueTo
       {recentTopics.length ? <div className="mobile-recent-list">{recentTopics.map(topic => <button key={topic.id} onClick={() => onRead(topic.id)}><span><strong>{topic.title}</strong><small>{categoryName(topic.category_id)}</small></span><span aria-hidden="true">→</span></button>)}</div> : <p className="mobile-empty">已发布的专题会出现在这里。</p>}
     </section>}
 
-    {canManage && <section className="mobile-home-section mobile-admin-section"><div className="mobile-section-title"><h2>待处理</h2></div><div className="mobile-admin-links"><button onClick={onDrafts}><span>草稿箱</span><strong>{draftCount}</strong></button><button onClick={onTasks}><span>生成任务</span><strong>{activeJobCount}</strong></button></div><button className="mobile-admin-create" onClick={onCreate}>＋ 创建知识专题</button></section>}
+    {canManage && <section className="mobile-home-section mobile-admin-section"><div className="mobile-section-title"><h2>待处理</h2></div><div className="mobile-admin-links"><button onClick={onTasks}><span>生成任务</span><strong>{activeJobCount}</strong></button></div><button className="mobile-admin-create" onClick={onCreate}>＋ 创建知识专题</button></section>}
   </section>;
 }

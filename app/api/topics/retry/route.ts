@@ -11,7 +11,6 @@ export async function POST(request: Request) {
   let body: { jobId?: string; groupId?: string };
   try { body = await request.json(); } catch { return Response.json({ error: "请求格式错误" }, { status: 400 }); }
   if (!body.jobId) return Response.json({ error: "缺少任务 ID" }, { status: 400 });
-  if (!body.groupId || typeof body.groupId !== "string") return Response.json({ error: "请先选择本次重试使用的模型分组" }, { status: 400 });
   const db = getRequestClient(token);
   const { data: auth, error: authError } = await db.auth.getUser(token);
   if (authError || !auth.user) return Response.json({ error: "登录已过期，请重新登录" }, { status: 401 });
@@ -19,8 +18,17 @@ export async function POST(request: Request) {
   if (profileError) return Response.json({ error: "无法验证管理员权限" }, { status: 503 });
   if (!profile.is_admin) return Response.json({ error: "只有管理员可以重试生成任务" }, { status: 403 });
   const { data: job, error: jobError } = await db.from("topic_generation_jobs")
-    .select("id,topic_id,input_title,status,raw_output").eq("id", body.jobId).eq("user_id", auth.user.id).single();
+    .select("id,topic_id,input_title,status,raw_output,prompt_version").eq("id", body.jobId).eq("user_id", auth.user.id).single();
   if (jobError || !job) return Response.json({ error: "找不到这项生成任务" }, { status: 404 });
+  if (job.prompt_version === "restore-v1" && job.raw_output?.stage === "restore") {
+    const { data, error } = await db.from("topic_generation_jobs")
+      .update({ status: "pending", finished_at: null, error_message: null, raw_output: { ...job.raw_output, retry: true } })
+      .eq("id", job.id).eq("user_id", auth.user.id).eq("status", "failed").is("topic_id", null)
+      .select("id").maybeSingle();
+    if (error || !data) return Response.json({ error: "恢复任务状态已变更，请刷新后重试" }, { status: 409 });
+    return Response.json({ queued: true });
+  }
+  if (!body.groupId || typeof body.groupId !== "string") return Response.json({ error: "请先选择本次重试使用的模型分组" }, { status: 400 });
   let config;
   try { config = await resolveModelConfig(db, auth.user.id, body.groupId); }
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "模型分组不可用" }, { status: 400 }); }

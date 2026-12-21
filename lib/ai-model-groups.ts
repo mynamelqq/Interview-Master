@@ -38,7 +38,7 @@ export function environmentImageModelConfig(): AiImageModelConfig | null {
   const apiKey = process.env.AI_IMAGE_API_KEY;
   const baseUrl = process.env.AI_IMAGE_BASE_URL;
   const endpointUrl = process.env.AI_IMAGE_URL;
-  const model = process.env.AI_IMAGE_MODEL || "gpt-image-2.5";
+  const model = process.env.AI_IMAGE_MODEL || "gpt-image-2.6";
   if (!apiKey || (!baseUrl && !endpointUrl)) return null;
   const endpoint = imageGenerationEndpoint(baseUrl || "", endpointUrl);
   return { baseUrl: (endpointUrl || baseUrl)!.replace(/\/$/, ""), endpoint, model, apiKey };

@@ -1,3 +1,5 @@
+import { compactMermaid } from "./diagram-guidance.ts";
+
 export type VisualType = "mermaid" | "svg" | "image" | "interactive" | "table";
 export type Visual = {
   id: string;
@@ -31,6 +33,17 @@ export type VisualSuggestion = {
   replaces_mermaid: boolean;
 };
 
+export function topicApprovals(topicId: string, visuals: Visual[], pointIds: Set<string>, drafts: Record<string, string>) {
+  return visuals.flatMap(visual => {
+    if (visual.topic_id !== topicId || visual.status !== "pending" ||
+      !visual.knowledge_point_id || !pointIds.has(visual.knowledge_point_id) ||
+      !["mermaid", "table"].includes(visual.visual_type) ||
+      visual.generation_status === "running" || visual.generation_status === "failed") return [];
+    const source = (drafts[visual.id] ?? visual.source_content).trim();
+    return source ? [{ id: visual.id, pointId: visual.knowledge_point_id, source, original: visual.source_content }] : [];
+  });
+}
+
 export function shouldSkipVisualScan(mode: "topic" | "library" | "mermaid", previouslyScanned: boolean, force: boolean): boolean {
   return mode !== "topic" && previouslyScanned && !force;
 }
@@ -39,8 +52,9 @@ export function visualPriority(complexity: number, relationships: number, benefi
   return Math.round((0.4 * complexity + 0.3 * relationships + 0.3 * benefit) * 10) / 10;
 }
 
-export function isWorthVisualizing(suggestion: VisualSuggestion): boolean {
-  return suggestion.benefit >= 4 && visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= 3.5;
+export function isWorthVisualizing(suggestion: VisualSuggestion, mermaidOnly = false): boolean {
+  const minimum = !mermaidOnly && suggestion.visual_type === "image" ? 3 : 3.5;
+  return suggestion.benefit >= 4 && visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= minimum;
 }
 
 export function extractMermaid(content: string): string[] {
@@ -150,13 +164,15 @@ export function normalizeVisualSuggestions(data: unknown, pointIds: Set<string>)
     const score = [item.complexity, item.relationships, item.benefit].map(value => Number(value));
     if (score.some(value => !Number.isFinite(value) || value < 0 || value > 5)) return [];
     if (typeof item.title !== "string" || !item.title.trim() || typeof item.prompt !== "string" || !item.prompt.trim()) return [];
+    const prompt = item.visual_type === "mermaid" ? compactMermaid(item.prompt) : item.prompt.trim().slice(0, 3000);
+    if (!prompt) return [];
     return [{
       point_id: item.point_id,
       visual_type: item.visual_type as VisualSuggestion["visual_type"],
       title: item.title.trim().slice(0, 120),
       caption: typeof item.caption === "string" ? item.caption.trim().slice(0, 300) : "",
       rationale: typeof item.rationale === "string" ? item.rationale.trim().slice(0, 300) : "",
-      prompt: item.prompt.trim().slice(0, 3000),
+      prompt,
       complexity: score[0], relationships: score[1], benefit: score[2],
       replaces_mermaid: item.replaces_mermaid === true,
     }];

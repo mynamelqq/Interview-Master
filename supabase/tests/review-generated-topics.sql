@@ -42,52 +42,20 @@ begin
     values (auth.uid(), new_topic_id, 'New fixture', 'running', '{"started_at":"attempt"}') returning id into job_id;
   perform public.finish_topic_generation(job_id, new_topic_id, 'new', null,
     current_setting('test.sections')::jsonb, '{"started_at":"attempt"}');
-  if not exists (select 1 from public.topics where id = new_topic_id and status = 'draft' and generation_status = 'completed') then
-    raise exception 'New generation did not remain a completed draft';
+  if not exists (select 1 from public.topics where id = new_topic_id and status = 'published' and generation_status = 'completed')
+    or exists (select 1 from public.knowledge_points where topic_id = new_topic_id and verification_status = 'verified')
+    or exists (select 1 from public.topic_generation_jobs where id = job_id and raw_output ? 'draft_id') then
+    raise exception 'Expected automatic publication without manual verification';
   end if;
-  begin
-    update public.topics set status = 'published' where id = new_topic_id;
-    raise exception 'Unreviewed generation was published';
-  exception when raise_exception then
-    if sqlerrm <> '请先校验所有知识点，再发布专题' then raise; end if;
-  end;
-  update public.knowledge_points set verification_status = 'verified' where topic_id = new_topic_id and parent_id is not null;
-  if public.publish_reviewed_topic(new_topic_id) <> new_topic_id then
-    raise exception 'Reviewed new draft could not be published';
-  end if;
+  perform set_config('test.new_topic_id', new_topic_id::text, true);
 
   insert into public.topic_generation_jobs(user_id, topic_id, input_title, status, raw_output)
     values (auth.uid(), current_setting('test.live_id')::uuid, 'Revision fixture', 'running',
       '{"regeneration":true,"started_at":"attempt"}') returning id into job_id;
   revision_id := public.finish_topic_generation(job_id, current_setting('test.live_id')::uuid, 'updated', null,
     current_setting('test.sections')::jsonb, '{"regeneration":true,"started_at":"attempt"}');
-  perform set_config('test.revision_id', revision_id::text, true);
-  begin
-    perform public.publish_reviewed_topic(revision_id);
-    raise exception 'Unreviewed revision was published';
-  exception when raise_exception then
-    if sqlerrm <> '请先校验所有知识点，再发布修订' then raise; end if;
-  end;
-end;
-$$;
-
-select set_config('request.jwt.claims', json_build_object('sub', current_setting('test.reader_id'), 'role', 'authenticated')::text, true);
-do $$
-begin
-  if exists (select 1 from public.knowledge_points where topic_id = current_setting('test.revision_id')::uuid)
-    or not exists (select 1 from public.knowledge_points where id = current_setting('test.point_id')::uuid and content_md = 'original') then
-    raise exception 'A reader saw changes before review';
-  end if;
-end;
-$$;
-
-select set_config('request.jwt.claims', json_build_object('sub', current_setting('test.admin_id'), 'role', 'authenticated')::text, true);
-update public.knowledge_points set verification_status = 'verified'
-  where topic_id = current_setting('test.revision_id')::uuid and parent_id is not null;
-select public.publish_reviewed_topic(current_setting('test.revision_id')::uuid);
-do $$
-begin
-  if exists (select 1 from public.topics where id = current_setting('test.revision_id')::uuid)
+  if revision_id is distinct from current_setting('test.live_id')::uuid
+    or exists (select 1 from public.topics where revision_of = revision_id)
     or not exists (select 1 from public.topic_content_versions where topic_id = current_setting('test.live_id')::uuid and version = 1) then
     raise exception 'Revision was not consumed or the original snapshot is missing';
   end if;
@@ -97,7 +65,8 @@ $$;
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('test.reader_id'), 'role', 'authenticated')::text, true);
 do $$
 begin
-  if not exists (select 1 from public.knowledge_points where id = current_setting('test.point_id')::uuid and content_md = 'revised')
+  if not exists (select 1 from public.topics where id = current_setting('test.new_topic_id')::uuid)
+    or not exists (select 1 from public.knowledge_points where id = current_setting('test.point_id')::uuid and content_md = 'revised')
     or not exists (select 1 from public.knowledge_points where id = current_setting('test.retained_id')::uuid and content_md = 'keep')
     or not exists (select 1 from public.knowledge_points where topic_id = current_setting('test.live_id')::uuid and title = 'New')
     or not exists (select 1 from public.user_point_notes where knowledge_point_id = current_setting('test.chapter_id')::uuid and content_md = 'reader note')

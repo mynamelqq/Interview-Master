@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
+import { InlineText } from "@/components/markdown-content";
 import type { KnowledgePoint } from "@/lib/types";
 
 export const InterviewFollowups = memo(function InterviewFollowups({ point, canGenerate, onGenerate }: {
@@ -31,7 +32,7 @@ export const InterviewFollowups = memo(function InterviewFollowups({ point, canG
     const answer = point.interview_question_answers?.[question];
     const expanded = openQuestion === question;
     return <li key={`${question}-${index}`} className={`interview-followup-item ${expanded ? "answer-open" : ""}`}>
-      {answer ? <span className="interview-answer-wrap"><button type="button" className="interview-question-answer" aria-expanded={expanded} aria-label={`${question}，查看简答`} onClick={() => setOpenQuestion(expanded ? null : question)}>{question}<span className="interview-answer-mark" aria-hidden="true"> ⓘ</span></button><span role="tooltip" className="interview-answer-tooltip">{answer}</span></span> : <span>{question}</span>}
+      {answer ? <span className="interview-answer-wrap"><button type="button" className="interview-question-answer" aria-expanded={expanded} aria-label={`${question}，查看简答`} onClick={() => setOpenQuestion(expanded ? null : question)}><InlineText text={question} /><span className="interview-answer-mark" aria-hidden="true"> ⓘ</span></button><span role="tooltip" className="interview-answer-tooltip"><InlineText text={answer} /></span></span> : <span><InlineText text={question} /></span>}
       {canGenerate && !answer && <button type="button" className="interview-generate-answer" disabled={generating.has(question)} onClick={async () => {
         if (generatingRef.current.has(question)) return;
         generatingRef.current.add(question);

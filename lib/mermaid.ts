@@ -1,6 +1,21 @@
+const flowchartHeader = /^\s*(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b/i;
+
 export function isMermaidBlock(language: string | undefined, text: string): boolean {
   if (language?.toLowerCase() === "mermaid") return true;
+  if (flowchartHeader.test(text) && /-->|==>|-\.->/.test(text)) return true;
   return /^\s*sequenceDiagram[ \t]*\r?\n\s*(?:participant|actor)\s+\S/.test(text);
+}
+
+export function prepareMermaidSource(source: string): string {
+  const text = source.trim().replace(/^```(?:mermaid|less)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i, "$1");
+  if (!flowchartHeader.test(text)) return repairSequenceNotes(text);
+
+  // Parentheses in method calls are shape delimiters outside quoted labels.
+  // Leave compound shapes such as [(database)] and [[subroutine]] intact.
+  return text.replace(/([\w-]+)\[([^"\[\]\r\n]+)\]/g, (node, id, label: string) => {
+    if (!/[()]/.test(label) || /^[(/\\]/.test(label)) return node;
+    return `${id}["${label}"]`;
+  });
 }
 
 export function repairSequenceNotes(source: string): string {

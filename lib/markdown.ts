@@ -10,7 +10,7 @@ export function normalizeMarkdown(value: string | null | undefined, prose = fals
     ? source : source.replace(/\\r\\n|\\n/g, "\n").replace(/\\t/g, "\t");
   if (!prose) return repaired;
   const fencedText = repaired.trim().match(/^```(?:text|plaintext)\s*\n([\s\S]*?)\n```$/i);
-  if (fencedText && /[\u4e00-\u9fff]{6,}/.test(fencedText[1])) return fencedText[1].trim();
+  if (fencedText && /[\u4e00-\u9fff]{6,}/.test(fencedText[1])) return repairCjkEmphasis(fencedText[1].trim());
   return repairCjkEmphasis(repaired.replace(/^text\n(?=[\u4e00-\u9fff])/, ""));
 }
 
@@ -25,6 +25,17 @@ function repairCjkEmphasis(source: string): string {
       return line;
     }
     if (fenceMarker) return line;
-    return line.split(/(`[^`\n]*`)/g).map((part, index) => index % 2 ? part : part.replace(/(\*\*[^*\n]+[。！？；，、：])\*\*(?=[\u3400-\u9fff])/g, "$1**\u2009")).join("");
+    // A punctuation-ending strong delimiter before a letter or digit cannot close
+    // under CommonMark. Insert a thin space only in prose, including after inline code.
+    let bold = false;
+    return line.split(/(`[^`\n]*`)/g).map((part, index) => {
+      if (index % 2) return part;
+      return part.replace(/\\\*\\\*([^*\n]+[。！？；，、：])\\\*\\\*/g, "**$1**")
+        .replace(/(?<![\\*])\*\*(?!\*)/g, (marker, offset, text) => {
+          bold = !bold;
+          return !bold && /[。！？；，、：]/.test(text[offset - 1]) && /^[\p{L}\p{N}]/u.test(text.slice(offset + 2))
+            ? marker + "\u2009" : marker;
+        });
+    }).join("");
   }).join("\n");
 }

@@ -3,7 +3,7 @@
 import { localStorageSafe } from "@/lib/browser-storage";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { MarkdownContent } from "@/components/markdown-content";
+import { InlineText, MarkdownContent } from "@/components/markdown-content";
 import { PointContent } from "@/components/point-content";
 import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
@@ -38,9 +38,9 @@ const FocusPointItem = memo(function FocusPointItem({ point, visuals, canGenerat
     <h3>{point.title}</h3>
     <PointContent content={point.content_md || "暂无正文"} hideMermaid={visuals.some(visual => visual.replaces_mermaid)} />
     <PointVisuals visuals={visuals} />
-    {point.example_md && <div className="focus-example"><MarkdownContent content={point.example_md} /></div>}
-    {point.key_takeaways?.length > 0 && <div className="focus-takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-    {point.common_mistakes?.length > 0 && <div className="focus-mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    {point.example_md && <div className="focus-example"><strong className="reading-example-label">示例</strong><MarkdownContent content={point.example_md} /></div>}
+    {point.key_takeaways?.length > 0 && <div className="focus-takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
+    {point.common_mistakes?.length > 0 && <div className="focus-mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
     {point.interview_questions?.length > 0 && <details className="focus-questions" onToggle={event => setQuestionsOpen(event.currentTarget.open)}><summary>面试追问 · {point.interview_questions.length} 题</summary>{questionsOpen && <InterviewFollowups point={point} canGenerate={canGenerateAnswers} onGenerate={onGenerateAnswer} />}</details>}
   </section>;
 });
@@ -54,7 +54,7 @@ const FocusChapters = memo(function FocusChapters({ sections, pointsBySection, v
   onGenerateAnswer: (point: KnowledgePoint, question: string) => Promise<string | null>;
 }) {
   return <>
-    {sections.length ? sections.map(section => <section className="focus-chapter" id={`focus-section-${section.id}`} key={section.id}><h2>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <FocusPointItem key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />)}{notes[section.id] && <details className="focus-note"><summary>本章笔记</summary><MarkdownContent content={notes[section.id]} prose /></details>}</section>) : <p className="focus-empty">专题还没有知识点，生成完成后可以在这里连续阅读。</p>}
+    {sections.length ? sections.map((section, index) => <section className="focus-chapter" id={`focus-section-${section.id}`} key={section.id}><h2><span className="chapter-kicker">{String(index + 1).padStart(2, "0")}</span>{section.title}</h2>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <FocusPointItem key={point.id} point={point} visuals={visualsByPoint.get(point.id) || EMPTY_VISUALS} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />)}{notes[section.id] && <details className="focus-note"><summary>本章笔记</summary><MarkdownContent content={notes[section.id]} prose /></details>}</section>) : <p className="focus-empty">专题还没有知识点，生成完成后可以在这里连续阅读。</p>}
   </>;
 });
 
@@ -298,7 +298,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
     {tocOpen && <><button className="focus-drawer-backdrop" aria-label="关闭目录" onClick={() => setTocOpen(false)} /><aside className="focus-toc" aria-label="专题目录"><div className="focus-panel-head"><strong>本章目录</strong><button onClick={() => setTocOpen(false)} aria-label="关闭目录">×</button></div>{sections.map(section => <div className="focus-toc-section" key={section.id}><button className="focus-toc-chapter" onClick={() => jump(`focus-section-${section.id}`)}>{section.title}</button>{(pointsBySection.get(section.id) || EMPTY_POINTS).map(point => <button className={activeId === point.id ? "active" : ""} key={point.id} onClick={() => jump(`focus-point-${point.id}`)}>{point.title}</button>)}</div>)}</aside></>}
     {!tocOpen && <button className="focus-back-to-top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button>}
 
-    <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} />{topic.summary && <p>{topic.summary}</p>}<div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><FocusTimer userId={userId} topicId={topic.id} /></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
+    <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} summary={topic.summary} /><div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><FocusTimer userId={userId} topicId={topic.id} /></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
       <FocusChapters sections={sections} pointsBySection={pointsBySection} visualsByPoint={visualsByPoint} notes={notes} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />
       {topic.status === "published" && onRandomTopic && (
         <div className="focus-end-actions">

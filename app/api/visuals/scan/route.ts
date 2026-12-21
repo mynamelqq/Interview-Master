@@ -1,4 +1,7 @@
+import { retryScanStore, saveScanRows, scanStoreError } from "@/lib/visual-scan-store";
 import { resolveModelConfig, type AiModelConfig } from "@/lib/ai-model-groups";
+import { diagramGuidance } from "@/lib/diagram-guidance";
+import { analysisEndpoint, analysisFailure, requestAnalysis } from "@/lib/visual-analysis";
 import { visualAdmin } from "@/lib/visual-auth";
 import { extractMermaid, isWorthVisualizing, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
 
@@ -9,129 +12,37 @@ type ScanPoint = { id: string; title: string; content_md: string | null; parent_
 type ExistingVisual = { knowledge_point_id: string | null; visual_type: string; title: string; caption: string; source_content: string; replaces_mermaid: boolean };
 
 async function analyze(topic: string, chapter: string, points: ScanPoint[], existing: ExistingVisual[], mermaidOnly: boolean, config: AiModelConfig) {
-  const endpoint = `${config.baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const endpoint = analysisEndpoint(config.baseUrl);
   const requestBody = JSON.stringify({ model: config.model, response_format: { type: "json_object" }, messages: [
-    { role: "system", content: "你是技术面试知识图解编辑。按章节理解整体结构和知识点之间的关系，只提出能明显降低理解难度的图示。重点检查结构、执行流程、时序、状态变化和关键对比；已有图示只在缺少不同且必要的视角时补充。一个知识点本轮最多一条建议，纯定义或现有解释足够清楚时不建议。严格返回 JSON。" },
+    { role: "system", content: "你是技术面试知识图解编辑。按章节理解整体结构和知识点之间的关系，只提出能明显降低理解难度的图示。重点检查结构、执行流程、时序、状态变化和关键对比。一个知识点本轮最多一条建议，纯定义或画面只能重复文字时跳过。严格返回 JSON。" },
     { role: "user", content: `
 专题：${topic}；章节：${chapter}。
 
-【角色定位】
-你是一名资深软件架构师、软件开发面试官、
-计算机技术教育专家和技术信息可视化设计师。
+【本次任务】
+${mermaidOnly ? "评估输入图的可读性。只有存在明显阅读障碍且能保留关键条件、方向和结果时，才给出简化方案。" : "先找本章最适合用画面解释的机制。即使正文准确易懂，只要图片能让读者直接看见需要在脑中推演的变化，就主动建议 image。优先挑一两个有明显视觉收益的例子，不为凑数给每个方法配图。相同机制只画一次，不重复已有建议。"}
+先用一句话写出图要回答的问题，再选择一种表达方式。caption 用一句话说明读图结论，rationale 解释为什么需要这张图。简单定义、清单或只需记住一个结论的内容直接跳过。
+仅使用原文支持的机制，不能为缩短图示省略决定结果的前提。按 allowed_visual_type 选择，找不到合适的形式就跳过。
 
-平台面向软件开发面试学习者，
-涵盖 Java、JVM、Redis、MySQL、Spring、
-RabbitMQ、并发编程、分布式系统、
-计算机网络、操作系统等技术知识。
-
-你的任务是识别值得可视化的知识，
-帮助学习者快速理解技术原理、建立记忆模型、
-形成面试时能够清晰复述的知识结构。
-
-图示的价值不是装饰正文，
-而是解决文字难以直观表达的问题。
-
-【分析模式】
-${mermaidOnly ? "只优化已有 Mermaid，只有原图存在明显理解障碍时提出替换建议，replaces_mermaid=true" : "分析章节总览、知识点机制和跨知识点关系，根据知识本身选择最合适的视觉表达方式。"}
-
-【图示选择原则】
-
-image：
-优先用于系统架构、内部结构、空间布局、
-包含关系、模块职责、对象引用、内存分布、
-数据结构、复杂交互和多阶段状态演化。
-
-mermaid：
-用于简单线性流程、明确的时序交互、
-判断分支和简单状态转换。
-
-table：
-用于多维属性对比、技术方案选型、
-特性差异、使用条件和优缺点归纳。
-
-不要将具有空间结构、包含关系和内部层级
-的复杂架构硬画成 Mermaid。
-
-【面试学习价值】
-
-优先为以下内容提供图示：
-- 高频面试考点的核心技术机制。
-- 难以通过纯文字建立心理模型的知识。
-- 容易混淆或产生错误理解的模块关系。
-- 涉及底层实现、执行过程和状态变化的机制。
-- 能帮助学习者组织面试回答的知识结构。
-- 能串联多个知识点的章节总览。
-
-每张图至少解决一个具体的认知困难。
-不为增加图片数量而建议配图。
-不将简单定义、概念列表直接转换为图片。
-
-【图像表达方式】
-
-根据知识特征灵活选择：
-
-1. 架构分层图：
-展示系统组成、职责、层级和边界。
-
-2. 内部剖面图：
-展示内存布局、数据结构和底层组成。
-
-3. 执行路径图：
-展示请求、数据、消息或调用的流转过程。
-
-4. 状态演化图：
-展示执行前后及关键阶段的状态变化。
-
-5. 对象关系图：
-展示对象引用、依赖、代理、持有关系。
-
-6. 局部放大图：
-展示整体结构和关键底层实现细节。
-
-7. 系统拓扑图：
-展示分布式节点、通信、复制和路由关系。
-
-8. 概念模型图：
-通过准确的视觉模型解释抽象技术机制。
-
-不要使用统一的方框卡片模板。
-根据知识结构决定画面布局。
-
-【图像内容要求】
-
-若建议 image，prompt 必须明确：
-
-- 图像要解决的核心理解困难。
-- 最适合的图像表达方式。
-- 画面构图、分区与阅读顺序。
-- 各模块的位置、内部组成和职责。
-- 模块之间的包含、依赖、引用和连接关系。
-- 数据流、控制流、事件或状态变化方向。
-- 不同箭头、连线和边框的具体语义。
-- 必须出现的准确中文标签及技术术语。
-- 需要高亮的核心机制和执行路径。
-- 学习者看完图后应掌握的核心结论。
-
-复杂执行过程可以使用编号引导阅读。
-必要时使用前后状态对照或局部放大。
-
-优先通过图形、空间关系、结构变化
-和执行路径表达机制，不堆砌文字。
-
-不添加正文没有的技术机制。
-不擅自补全缺失的技术细节。
-不为了画面美观改变真实技术逻辑。
-
+【选择图示形式】
+- 需要追踪元素去向、数据形状、分组聚合、拆分合并或执行时机时，优先用手绘示意图（image）。选一组小而具体的输入，用颜色和位置保持元素对应，展示关键步骤及实际输出。比较两种操作时用相同输入并排展示结果，避免只把方法名串成流程框。
+- 例如 map 与 flatMap 可以从同一组嵌套数据出发，对照保留分组和展开合并后的结果。短路操作可以突出首次命中的元素，把未访问的后续元素淡化。只在原文涉及相应机制时采用，不额外引入无关示例。
+- 如果理解难点在于进程边界、数据归属或组件如何协作，优先用手绘架构图（visual_type 为 image）。
+- 架构图的 prompt 以“架构图”开头，围绕一个具体问题安排布局。先画系统边界和核心组件，再突出一条典型请求或数据的路径。静态结构用分区和嵌套表达，无需强加执行顺序。必要时用局部放大解释一个内部机制。
+- 例如讲消息队列如何解耦时，可把生产者和消费者放在两侧，把队列画在消息代理内部，用带动词的箭头区分发送与消费。仅在原文有依据时画出确认、重试或持久化，不照搬示例组件。
+- mermaid 用于短流程、一个关键判断或简短消息时序。prompt 只给 Mermaid 源码，不加 Markdown 围栏。换行按 JSON 字符串转义一次。
+${diagramGuidance}
+- table 用于属性差异、适用条件、方案取舍。给出 Markdown 表格，列名简短，每行只比较一个维度。避免把对比拆成多条流程分支。
+- image 用于架构边界、内存布局、对象引用、数据结构和空间关系。流程过于复杂时，可选一个关键阶段或前后两个状态对照。prompt 写成可直接作画的中文说明，明确主体、相对位置、必要标签、箭头方向和要突出的一处变化。优先用容器表达包含、用位置表达层级、用同一对象的前后对照表达变化。保持标签简短，不画整页文字、装饰性图标或密集的方框连线。
 
 【评分与输出】
 
 complexity、relationships、benefit 均为 0-5。
 
 complexity：技术机制的理解复杂度。
-relationships：模块关系的可视化价值。
-benefit：图示对面试理解、记忆和复述的帮助。
+relationships：用图展示组件关系、元素对应、数据变形或状态演进的价值。
+benefit：能明显减少读者逐步推演的负担、直观揭示结果差异或澄清易错关系，可给 4–5 分。仅复述正文、补充装饰或略微方便记忆，最多给 2 分。
 
-仅当 benefit 至少 4 且优先级至少 3.5 时建议。
+benefit 至少 4。优先级 = complexity × 0.4 + relationships × 0.3 + benefit × 0.3。${mermaidOnly ? "优先级至少 3.5。" : "image 优先级至少 3.0，其他类型至少 3.5。"}
 没有合适内容返回 {"suggestions":[]}。
 
 严格返回 JSON，不添加其他说明：
@@ -141,23 +52,18 @@ benefit：图示对面试理解、记忆和复述的帮助。
   "visual_type":"mermaid|image|table",
   "title":"简洁准确的技术标题",
   "caption":"一行图注",
-  "rationale":"解决的具体理解困难及与已有图示的区别",
+  "rationale":"解决的具体理解困难",
   "prompt":"详细中文图像描述或 Mermaid 源码或 Markdown 表格",
   "complexity":4,
   "relationships":4,
-  "benefit":5,
-  "replaces_mermaid":false
-}]}。。知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), mermaid: extractMermaid(point.content_md || "").slice(0, 2), allowed_visual_type: existing.filter(visual => visual.knowledge_point_id === point.id).length >= 2 && !mermaidOnly ? "image" : "mermaid|image|table", existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
+  "benefit":5
+}]}
+知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: (point.content_md || "").slice(0, 3000), ...(mermaidOnly ? { mermaid: extractMermaid(point.content_md || "").slice(0, 2) } : {}), allowed_visual_type: existing.filter(visual => visual.knowledge_point_id === point.id).length >= 2 && !mermaidOnly ? "image" : "mermaid|image|table", existing_visuals: existing.filter(visual => visual.knowledge_point_id === point.id).map(visual => ({ type: visual.visual_type, title: visual.title, caption: visual.caption, description: visual.visual_type === "image" ? visual.source_content.slice(0, 700) : visual.source_content.slice(0, 300) })) })))}` },
   ] });
-  let response: Response | undefined;
+  let response: Awaited<ReturnType<typeof requestAnalysis>> | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      response = await fetch(endpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-        body: requestBody,
-        signal: AbortSignal.timeout(180000),
-      });
+      response = await requestAnalysis(endpoint, config.apiKey, requestBody);
       break;
     } catch (error) {
       const cause = error instanceof Error ? error.cause as { code?: string; errors?: { code?: string }[] } | undefined : undefined;
@@ -169,8 +75,8 @@ benefit：图示对面试理解、记忆和复述的帮助。
     }
   }
   if (!response) throw new Error("视觉分析请求未能启动");
-  if (!response.ok) throw new Error(`视觉分析请求失败（${response.status}）：${(await response.text()).slice(0, 300)}`);
-  const payload = await response.json();
+  if (!response.ok) throw new Error(analysisFailure(response.status, await response.text(), response.headers.get("cf-ray")));
+  const payload = await response.json() as { choices?: { message?: { content?: unknown } }[] };
   const raw = payload.choices?.[0]?.message?.content;
   if (typeof raw !== "string") throw new Error("视觉分析模型未返回 JSON");
   return normalizeVisualSuggestions(JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")), new Set(points.map(point => point.id)));
@@ -180,40 +86,54 @@ export async function POST(request: Request) {
   const access = await visualAdmin(request);
   if (access.error) return access.error;
   const { db, userId } = access;
-  let body: { topicId?: string; mode?: "topic" | "library" | "mermaid"; jobId?: string; force?: boolean; groupId?: string };
+  let body: { topicId?: string; mode?: "topic" | "library" | "mermaid"; jobId?: string; force?: boolean; previousScan?: string | null; groupId?: string };
   try { body = await request.json(); } catch { return Response.json({ error: "请求格式错误" }, { status: 400 }); }
   if (!body?.topicId || !uuid.test(body.topicId) || !["topic", "library", "mermaid"].includes(body.mode || "")) return Response.json({ error: "扫描参数无效" }, { status: 400 });
   if (body.groupId !== undefined && typeof body.groupId !== "string") return Response.json({ error: "模型分组无效" }, { status: 400 });
-  const { data: topic, error: topicError } = await db.from("topics").select("id,title").eq("id", body.topicId).single();
+  const { data: topic, error: topicError } = await retryScanStore(() => db.from("topics").select("id,title").eq("id", body.topicId).single());
   if (topicError || !topic) return Response.json({ error: "找不到专题" }, { status: 404 });
   let modelConfig: AiModelConfig;
   try { modelConfig = await resolveModelConfig(db, userId, body.groupId); }
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "模型分组不可用" }, { status: 400 }); }
   const scanKind = body.mode === "mermaid" ? "mermaid" : "general";
   if (body.mode !== "topic") {
-    const { data: previous, error: historyError } = await db.from("visual_topic_scans").select("topic_id").eq("topic_id", topic.id).eq("scan_mode", scanKind).maybeSingle();
+    const { data: previous, error: historyError } = await retryScanStore(() => db.from("visual_topic_scans").select("topic_id,scanned_at").eq("topic_id", topic.id).eq("scan_mode", scanKind).maybeSingle());
     if (historyError) return Response.json({ error: historyError.message }, { status: 503 });
-    if (shouldSkipVisualScan(body.mode || "topic", !!previous, body.force === true)) return Response.json({ skipped: true, reason: "这个专题已扫描，未重复调用模型" });
+    // A completed request may have lost its HTTP response before the browser saved progress.
+    const force = body.force === true && (body.previousScan === undefined || body.previousScan === previous?.scanned_at);
+    if (shouldSkipVisualScan(body.mode || "topic", !!previous, force)) return Response.json({ skipped: true, reason: "这个专题已扫描，未重复调用模型" });
   }
-  const { data: points, error: pointsError } = await db.from("knowledge_points").select("id,title,content_md,parent_id").eq("topic_id", topic.id).order("sort_order");
+  const { data: points, error: pointsError } = await retryScanStore(() => db.from("knowledge_points").select("id,title,content_md,parent_id").eq("topic_id", topic.id).order("sort_order"));
   if (pointsError) return Response.json({ error: pointsError.message }, { status: 503 });
+  let previousTopics = 0;
+  let previousSuggestions = 0;
   let jobId = body.jobId;
   if (jobId) {
     if (!uuid.test(jobId)) return Response.json({ error: "任务 ID 无效" }, { status: 400 });
-    const { data: job } = await db.from("visual_enhancement_jobs").select("id,scan_mode,status").eq("id", jobId).eq("user_id", userId).maybeSingle();
+    const { data: job, error: jobReadError } = await retryScanStore(() => db.from("visual_enhancement_jobs").select("id,scan_mode,status,scanned_topics,suggested_count").eq("id", jobId).eq("user_id", userId).maybeSingle());
+    if (jobReadError) return Response.json({ error: "读取批量任务失败" }, { status: 503 });
     if (!job || job.scan_mode !== body.mode || job.status !== "running") return Response.json({ error: "扫描任务不可用" }, { status: 409 });
+    previousTopics = job.scanned_topics;
+    previousSuggestions = job.suggested_count;
   } else {
     const { data: job, error: jobError } = await db.from("visual_enhancement_jobs").insert({ user_id: userId, topic_id: topic.id, scan_mode: body.mode, status: "running" }).select("id").single();
     if (jobError || !job) return Response.json({ error: jobError?.message || "创建扫描任务失败" }, { status: 503 });
     jobId = job.id;
   }
+  let inserted = 0;
+  function updateJob(fields: Record<string, unknown>) {
+    const changes = { ...fields, suggested_count: previousSuggestions + inserted, updated_at: new Date().toISOString() };
+    return retryScanStore(() => db.from("visual_enhancement_jobs").update(changes)
+      .eq("id", jobId).eq("user_id", userId).eq("status", "running"));
+  }
   async function cancelled() {
     if (!body.jobId) return false;
-    const { data: job } = await db.from("visual_enhancement_jobs").select("status").eq("id", jobId).maybeSingle();
+    if (request.signal.aborted) return true;
+    const { data: job } = await retryScanStore(() => db.from("visual_enhancement_jobs").select("status").eq("id", jobId).maybeSingle());
     return job?.status === "cancelled";
   }
   try {
-    const { data: existing, error: existingError } = await db.from("knowledge_point_visuals").select("knowledge_point_id,visual_type,title,caption,source_content,replaces_mermaid").eq("topic_id", topic.id);
+    const { data: existing, error: existingError } = await retryScanStore(() => db.from("knowledge_point_visuals").select("knowledge_point_id,visual_type,title,caption,source_content,replaces_mermaid").eq("topic_id", topic.id));
     if (existingError) throw new Error(`读取已有图示失败：${existingError.message}`);
     const visuals = (existing || []) as ExistingVisual[];
     const sections = (points || []).filter(point => !point.parent_id);
@@ -221,12 +141,12 @@ export async function POST(request: Request) {
       if (!point.parent_id) return false;
       const pointVisuals = visuals.filter(visual => visual.knowledge_point_id === point.id);
       if (body.mode === "mermaid") return extractMermaid(point.content_md || "").length > 0 && !pointVisuals.some(visual => visual.replaces_mermaid);
+      if (extractMermaid(point.content_md || "").length || pointVisuals.some(visual => visual.visual_type === "mermaid")) return false;
       return pointVisuals.length < 2 || pointVisuals.length === 2 && !pointVisuals.some(visual => visual.visual_type === "image");
     });
     const groups = sections.map(section => ({ title: section.title, points: eligible.filter(point => point.parent_id === section.id) }));
     const ungrouped = eligible.filter(point => !sections.some(section => section.id === point.parent_id));
     if (ungrouped.length) groups.push({ title: "其他知识点", points: ungrouped });
-    let inserted = 0;
     for (const group of groups) for (let start = 0; start < group.points.length; start += 8) {
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const chunk = group.points.slice(start, start + 8);
@@ -234,7 +154,7 @@ export async function POST(request: Request) {
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const proposed = new Set<string>();
       const rows = suggestions.filter(item => {
-        if (!isWorthVisualizing(item) || proposed.has(item.point_id)) return false;
+        if (!isWorthVisualizing(item, body.mode === "mermaid") || proposed.has(item.point_id)) return false;
         proposed.add(item.point_id);
         const pointVisuals = visuals.filter(visual => visual.knowledge_point_id === item.point_id);
         if (body.mode !== "mermaid" && pointVisuals.length >= 2 && (item.visual_type !== "image" || pointVisuals.some(visual => visual.visual_type === "image"))) return false;
@@ -242,28 +162,31 @@ export async function POST(request: Request) {
       }).map(item => ({
         topic_id: topic.id, knowledge_point_id: item.point_id, point_title: chunk.find(point => point.id === item.point_id)?.title || "知识点", visual_type: item.visual_type, title: item.title, caption: item.caption,
         rationale: item.rationale, source_content: item.prompt, priority_score: visualPriority(item.complexity, item.relationships, item.benefit),
-        replaces_mermaid: body.mode === "mermaid" || item.replaces_mermaid, status: "pending",
+        replaces_mermaid: body.mode === "mermaid", status: "pending",
       }));
       if (rows.length) {
-        const { error } = await db.from("knowledge_point_visuals").insert(rows);
-        if (error) throw new Error(`保存视觉建议失败：${error.message}`);
+        const saved = await saveScanRows(rows, batch => db.from("knowledge_point_visuals")
+          .upsert(batch, { onConflict: "id", ignoreDuplicates: true }));
+        if (saved.error) throw scanStoreError("保存视觉建议", saved);
         inserted += rows.length;
+        const progress = await updateJob({});
+        if (progress.error) throw scanStoreError("更新建议数量", progress);
         visuals.push(...rows.map(row => ({ knowledge_point_id: row.knowledge_point_id, visual_type: row.visual_type, title: row.title, caption: row.caption, source_content: row.source_content, replaces_mermaid: row.replaces_mermaid })));
       }
     }
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
     const pointCount = (points || []).filter(point => point.parent_id).length;
-    const { error: recordError } = await db.from("visual_topic_scans").upsert({ topic_id: topic.id, scan_mode: scanKind, scanned_at: new Date().toISOString(), point_count: pointCount, suggestion_count: inserted }, { onConflict: "topic_id,scan_mode" });
-    if (recordError) throw new Error(`记录专题扫描状态失败：${recordError.message}`);
-    if (!body.jobId) await db.from("visual_enhancement_jobs").update({ status: "completed", scanned_topics: 1, suggested_count: inserted, updated_at: new Date().toISOString() }).eq("id", jobId);
-    else {
-      const { data: job } = await db.from("visual_enhancement_jobs").select("scanned_topics,suggested_count").eq("id", jobId).single();
-      await db.from("visual_enhancement_jobs").update({ scanned_topics: (job?.scanned_topics || 0) + 1, suggested_count: (job?.suggested_count || 0) + inserted, updated_at: new Date().toISOString() }).eq("id", jobId);
-    }
+    const record = { topic_id: topic.id, scan_mode: scanKind, scanned_at: new Date().toISOString(), point_count: pointCount, suggestion_count: inserted };
+    const recorded = await retryScanStore(() => db.from("visual_topic_scans").upsert(record, { onConflict: "topic_id,scan_mode" }));
+    if (recorded.error) throw scanStoreError("记录专题扫描状态", recorded);
+    const finished = await updateJob({ scanned_topics: previousTopics + 1, ...(!body.jobId && { status: "completed" }) });
+    if (finished.error) throw scanStoreError("更新扫描进度", finished);
     return Response.json({ jobId, scanned: pointCount, suggested: inserted });
   } catch (error) {
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
-    await db.from("visual_enhancement_jobs").update({ status: "failed", error_message: error instanceof Error ? error.message.slice(0, 500) : "扫描失败", updated_at: new Date().toISOString() }).eq("id", jobId);
-    return Response.json({ error: error instanceof Error ? error.message : "扫描失败", jobId }, { status: 502 });
+    const reason = error instanceof Error ? error.message : "扫描失败";
+    const message = `「${topic.title}」已确认保存 ${inserted} 条建议。${reason}`;
+    if (!body.jobId) await updateJob({ status: "failed", error_message: message.slice(0, 500) });
+    return Response.json({ error: message, jobId }, { status: 502 });
   }
 }

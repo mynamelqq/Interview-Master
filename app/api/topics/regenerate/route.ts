@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const { data: revision, error: revisionError } = await db.from("topics")
     .select("id").eq("revision_of", topic.id).maybeSingle();
   if (revisionError) return Response.json({ error: "无法检查修订草稿" }, { status: 503 });
-  if (revision) return Response.json({ error: "已有待审核的修订草稿，请先在草稿箱处理" }, { status: 409 });
+  if (revision) return Response.json({ error: "已有未发布的修订，请先在知识库中发布或删除该修订" }, { status: 409 });
   const { data: activeJobs, error: activeError } = await db.from("topic_generation_jobs")
     .select("id").eq("topic_id", topic.id).in("status", ["pending", "running"]).limit(1);
   if (activeError) return Response.json({ error: activeError.message }, { status: 500 });

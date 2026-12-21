@@ -1,7 +1,7 @@
 "use client";
 
 import { sessionStorageSafe } from "@/lib/browser-storage";
-import { repairSequenceNotes } from "@/lib/mermaid";
+import { prepareMermaidSource } from "@/lib/mermaid";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -224,7 +224,7 @@ function MermaidPreview({ source }: { source: string }) {
           configuredVersion = STYLE_VERSION;
         }
         const renderId = `knowledge-mermaid-${++diagramNumber}`;
-        const result = await mermaid.render(renderId, repairSequenceNotes(source));
+        const result = await mermaid.render(renderId, prepareMermaidSource(source));
         rememberSvg(source, result.svg);
         if (active) setSvg(result.svg);
       } catch {

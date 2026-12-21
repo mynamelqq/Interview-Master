@@ -15,6 +15,7 @@ import "./model-groups.css";
 import "./mermaid.css";
 import "./visuals.css";
 import "./appearance.css";
+import "./reading.css";
 import "./feedback.css";
 import "./auth.css";
 import "./notifications.css";

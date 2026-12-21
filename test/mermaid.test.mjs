@@ -1,7 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import mermaid from "mermaid";
-import { isMermaidBlock, repairSequenceNotes } from "../lib/mermaid.ts";
+import { isMermaidBlock, prepareMermaidSource, repairSequenceNotes } from "../lib/mermaid.ts";
+
+test("flowcharts quote Java method calls even when fenced as less", () => {
+  const source = `flowchart TD
+    A[线程在 sleep / wait / join 中] --> B[收到 interrupt()]
+    E -->|不能| H[Thread.currentThread().interrupt()]
+    style H fill:#d5e8d4,stroke:#82b366`;
+  assert.equal(isMermaidBlock("less", source), true);
+  const fixed = prepareMermaidSource("```less\n" + source + "\n```");
+  assert.equal(fixed, source.replace("B[收到 interrupt()]", 'B["收到 interrupt()"]').replace("H[Thread.currentThread().interrupt()]", 'H["Thread.currentThread().interrupt()"]'));
+  assert.equal(prepareMermaidSource(fixed), fixed);
+});
+
+test("preserves special node shapes and non-flowchart code", () => {
+  const source = 'graph LR\n A[(DB)] --> B[[run()]] --> C["call()"]';
+  assert.equal(prepareMermaidSource(source), source);
+  assert.equal(isMermaidBlock("less", ".box { color: red; }"), false);
+});
 
 const redis = `sequenceDiagram
     participant P as 生产者

@@ -47,6 +47,23 @@ test("repairs double escaped Markdown line breaks without changing code escapes"
   assert.equal(normalizeMarkdown("text\n槽范围由哈希值计算。", true), "槽范围由哈希值计算。");
 });
 
+test("renders punctuation before HashMap, numbers and inline code in restored prose", () => {
+  const sentence = "不同键可能映射到同一个数组桶，冲突越集中，该桶中的链表越长。";
+  for (const marker of ["**", "\\*\\*"]) {
+    const source = `${marker}${sentence}${marker}HashMap 先根据键的 \`hashCode()\` 计算桶下标。**容量上限：**16`;
+    const normalized = normalizeMarkdown(source, true);
+    const html = renderToStaticMarkup(React.createElement(ReactMarkdown, {}, normalized));
+    assert.ok(html.includes(`<strong>${sentence}</strong>\u2009HashMap`));
+    assert.match(html, /<code>hashCode\(\)<\/code>/);
+    assert.match(html, /<strong>容量上限：<\/strong>\u200916/);
+    assert.equal(normalizeMarkdown(normalized, true), normalized);
+  }
+  const mixed = "**调用 `hashCode()`。**JDK 8";
+  assert.equal(normalizeMarkdown(mixed, true), mixed.replace("JDK", "\u2009JDK"));
+  const code = "`**示例。**HashMap`\n\n~~~java\n**示例。**HashMap\n~~~";
+  assert.equal(normalizeMarkdown(code, true), code);
+});
+
 test("renders Chinese bold text before adjacent prose without changing code", () => {
   const source = "**全局锁会让所有表进入只读状态。**常见做法是执行 `FLUSH TABLES WITH READ LOCK`。\n\n```text\n**代码。**保持原样\n```";
   const normalized = normalizeMarkdown(source, true);
@@ -66,6 +83,7 @@ test("normalizes escaped Markdown in generated knowledge points", async () => {
   const content = { points: [{ title: "RDB", recall_prompt: "RDB 如何保存数据？", content_md: "核心概念\\n\\n## 工作原理\\n快照保存数据集。", common_mistakes: ["把 RDB 当作操作日志"] }] };
   globalThis.fetch = async (_url, options) => {
     const prompt = JSON.parse(options.body).messages[1].content;
+    assert.doesNotMatch(prompt, /mermaid|flowchart|sequenceDiagram/i);
     assert.match(prompt, /正文里已经有答案的问题不要重复列出，没有有意义的追问就返回空数组/);
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 });
   };
@@ -75,6 +93,9 @@ test("normalizes escaped Markdown in generated knowledge points", async () => {
     assert.equal(points[0].recall_prompt, "RDB 如何保存数据？");
     assert.equal("answer_focus" in points[0], false);
     assert.deepEqual(points[0].common_mistakes, ["把 RDB 当作操作日志"]);
+    content.points[0].content_md = "保留正文。\n\n```mermaid\nflowchart TD\nA --> B\n```";
+    const [clean] = await generateSection("Redis", { title: "持久化", points: ["RDB"] });
+    assert.equal(clean.content_md, "保留正文。");
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.AI_API_KEY; else process.env.AI_API_KEY = originalKey;

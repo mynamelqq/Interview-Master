@@ -1,6 +1,46 @@
+import { compactMermaid, diagramGuidance } from "../lib/diagram-guidance.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, shouldSkipVisualScan, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+
+test("topic approval spans pages and uses current edits without approving unrelated or unavailable visuals", () => {
+  const base = { topic_id: "a", knowledge_point_id: "p", status: "pending", visual_type: "mermaid", generation_status: "idle", source_content: "original" };
+  const rows = Array.from({ length: 12 }, (_, i) => ({ ...base, id: String(i) }));
+  const excluded = [{ topic_id: "b" }, { status: "approved" }, { status: "rejected" },
+    { knowledge_point_id: null }, { knowledge_point_id: "unknown" }, { visual_type: "image" },
+    { source_content: " " }, { generation_status: "running" }, { generation_status: "failed" }];
+  const visuals = [...rows, { ...base, id: "table", visual_type: "table" },
+    ...excluded.map((fields, i) => ({ ...base, id: "skip" + i, ...fields }))];
+  const items = topicApprovals("a", visuals, new Set(["p"]), { 0: " ", 11: " edited " });
+  assert.deepEqual(items.map(item => item.id), [...rows.slice(1).map(row => row.id), "table"]);
+  assert.equal(items.find(item => item.id === "11").source, "edited");
+});
+
+test("visual suggestions keep a single short decision or interaction", () => {
+  const example = diagramGuidance.slice(diagramGuidance.lastIndexOf("flowchart TD"));
+  assert.equal(compactMermaid(example), example);
+  const sequence = "sequenceDiagram\nparticipant A as 客户端\nparticipant B as 服务端\nA->>B: 请求\nB-->>A: 结果";
+  assert.equal(compactMermaid(sequence), sequence);
+  assert.equal(compactMermaid("flowchart TD\nA[读取] --> B{命中？}\nB -->|是| C[返回]"),
+    'flowchart TD\nA["读取"] --> B{"命中？"}\nB -->|是| C["返回"]');
+});
+
+test("reject cluttered generated diagrams without truncating or discarding other visuals", () => {
+  const dense = [
+    "flowchart TD\nA --> B\nB --> C\nC --> D\nD --> E\nE --> F\nF --> G",
+    "flowchart TD\nA --> B\nA --> C\nB --> D\nB --> E",
+    "flowchart TD\nA --> B\nB --> C\nC --> B",
+    "flowchart TD\nA --> B\nC --> D",
+    "flowchart TD\nA --> B\nB --> C\nstyle C fill:red",
+    "sequenceDiagram\nA->>B: 请求\nB->>C: 读取\nC->>D: 查询",
+    "sequenceDiagram\n" + "A->>B: 重复消息\n".repeat(6),
+  ];
+  const item = { point_id: "p", title: "查询", complexity: 4, relationships: 4, benefit: 5 };
+  const suggestions = dense.map(prompt => ({ ...item, visual_type: "mermaid", prompt }));
+  suggestions.push({ ...item, visual_type: "image", prompt: "用空间布局说明缓存位置" });
+  const rows = normalizeVisualSuggestions({ suggestions }, new Set(["p"]));
+  assert.deepEqual(rows.map(row => row.visual_type), ["image"]);
+});
 
 test("batch visual scans skip completed topics unless explicitly selected for rescan", () => {
   assert.equal(shouldSkipVisualScan("library", true, false), true);
@@ -8,6 +48,17 @@ test("batch visual scans skip completed topics unless explicitly selected for re
   assert.equal(shouldSkipVisualScan("library", true, true), false);
   assert.equal(shouldSkipVisualScan("topic", true, false), false);
   assert.equal(shouldSkipVisualScan("library", false, false), false);
+});
+
+test("a simple data transformation can justify an image without relaxing other suggestions", () => {
+  const item = { visual_type: "image", complexity: 2, relationships: 4, benefit: 4 };
+  assert.equal(isWorthVisualizing(item), true);
+  assert.equal(isWorthVisualizing(item, true), false);
+  assert.equal(isWorthVisualizing({ ...item, benefit: 3 }), false);
+  assert.equal(isWorthVisualizing({ ...item, relationships: 3 }), false);
+  for (const visual_type of ["mermaid", "table"]) {
+    assert.equal(isWorthVisualizing({ ...item, visual_type }), false);
+  }
 });
 
 test("visual priority favors diagrams that clarify complex relationships", () => {

@@ -75,7 +75,7 @@
   .mobile-recommendation-list small,.mobile-recent-list small{font-size:11px;color:#71817d;line-height:1.4;overflow-wrap:anywhere}
   .mobile-recommendation-list button>span:last-child,.mobile-recent-list button>span:last-child{color:#1d6c56;font-size:18px;flex:none}
   .mobile-admin-section{padding-top:24px;border-top:1px solid #dce6df}
-  .mobile-admin-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .mobile-admin-links{display:grid;gap:10px}
   .mobile-admin-links button{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:55px;padding:12px 14px;border:1px solid #dce6df;border-radius:11px;background:#fff;color:#18312d;font-size:13px;text-align:left}
   .mobile-admin-links strong{color:#1d6c56;font-size:20px;font-variant-numeric:tabular-nums}
   .mobile-admin-create{display:block;width:100%;min-height:44px;margin-top:10px;border:1px solid #aacbbb;border-radius:11px;background:#e6f1e9;color:#1d6c56;font-size:13px;font-weight:700}

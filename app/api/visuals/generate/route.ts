@@ -32,8 +32,8 @@ export async function POST(request: Request) {
   const { endpoint, model, apiKey: key } = imageConfig;
   const prompt = (body.prompt || visual.source_content).trim();
   if (!prompt) return Response.json({ error: "请先填写图片描述" }, { status: 400 });
-  const architectureGuide = /架构|内存区域|组成|层级|模块关系/.test(`${visual.title} ${prompt}`)
-    ? "\n这是技术架构讲解图：用清楚的分区和容器表达层级，模块名称放在对应区域内，连接线与箭头标明方向；重要与次要结构有视觉层次。让初学者先看懂整体，再读局部，不要堆叠流程框或装饰元素。"
+  const architectureGuide = /架构|拓扑|内存区域|组成|层级|模块关系|组件协作|系统边界|调用链路|数据流向/.test(`${visual.title} ${prompt}`)
+    ? "\n按技术架构讲解图绘制。用留白和浅色边界区分不同系统，用嵌套表示组件归属。核心组件在视觉中心，每个组件标名称，必要时附一个简短的职责短语。有交互时沿一条主路径组织布局，箭头旁用动词说明具体动作，次要依赖弱化。仅有包含关系时不画箭头。严格依据描述，不自行增加中间件、链路或部署节点。"
     : "";
   const { data: imageJob, error: jobError } = await db.from("visual_enhancement_jobs").insert({ user_id: access.userId, topic_id: visual.topic_id, visual_id: visual.id, scan_mode: "image", status: "running" }).select("id").single();
   if (jobError || !imageJob) return Response.json({ error: jobError?.message || "创建图片任务失败" }, { status: 503 });
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(imageGenerationBody(model, `${prompt}${architectureGuide}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。合理利用画布，主体内容尽量占据可用区域的 80%～90%，减少四周及底部的空白；保留节点、箭头和文字之间必要的间距。中文标签简短清晰、字号足够大，兼顾手机阅读。根据内容安排横向或纵向布局，不为填满画面添加装饰。`, isDashscopeImageEndpoint(endpoint))),
+        body: JSON.stringify(imageGenerationBody(model, `${prompt}${architectureGuide}\n画面风格：手绘讲解风，浅色纸张底色，清晰技术关系与箭头，适量中文标签，易读且准确。先让读者看到一个核心关系，用一种强调色标出关键对象或变化。关联标签贴近主体，连线不穿过文字，避免交叉。保留充足留白，不重复绘制标题、图注和解释段落。中文标签简短清晰、字号足够大，兼顾手机阅读。根据内容安排横向或纵向布局，不为填满画面添加装饰。`, isDashscopeImageEndpoint(endpoint))),
         signal: AbortSignal.timeout(240000),
       });
       const responseText = await response.text();

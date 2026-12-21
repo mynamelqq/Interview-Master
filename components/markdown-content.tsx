@@ -7,6 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { normalizeMarkdown } from "@/lib/markdown";
+import { readingParagraphs } from "@/lib/reading-paragraphs";
 import { isMermaidBlock } from "@/lib/mermaid";
 import { MermaidDiagram } from "@/components/mermaid-diagram";
 
@@ -40,10 +41,18 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
 }
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const READING_PLUGINS = [...REMARK_PLUGINS, readingParagraphs];
 const REHYPE_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [rehypeKatex, [rehypeHighlight, { detect: false }]];
 const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock };
 
-export const MarkdownContent = memo(function MarkdownContent({ content, className = "", prose = false }: { content: string | null | undefined; className?: string; prose?: boolean }) {
-  const normalized = useMemo(() => normalizeMarkdown(content, prose), [content, prose]);
-  return <div className={`markdown ${className}`}><ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>{normalized}</ReactMarkdown></div>;
+export function InlineText({ text }: { text: string }) {
+  return <>{text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((part, i) => {
+    if (i % 2 === 0) return part;
+    return part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : <strong key={i}>{part.slice(2, -2)}</strong>;
+  })}</>;
+}
+
+export const MarkdownContent = memo(function MarkdownContent({ content, className = "", prose = false, reading = false }: { content: string | null | undefined; className?: string; prose?: boolean; reading?: boolean }) {
+  const normalized = useMemo(() => normalizeMarkdown(content, prose || reading), [content, prose, reading]);
+  return <div className={`markdown ${reading ? "reading-copy" : ""} ${className}`}><ReactMarkdown remarkPlugins={reading ? READING_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>{normalized}</ReactMarkdown></div>;
 });
