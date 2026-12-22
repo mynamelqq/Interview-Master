@@ -1324,7 +1324,23 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
     <main className="main-area">
       {view === "home" && !offline && <RecommendationTracker key={user.id} points={recommendations} onClicked={onRecommendationClicked} />}
       <div className="mobile-bar"><button className="mobile-menu-button" aria-label="打开导航" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>☰</button><button className="brand" onClick={() => navigate("home")}><span className="brand-mark">IM</span><strong>Interview Master</strong></button><NotificationBell mobile unreadCount={notifications.unreadCount} expanded={notificationOpen} onClick={() => setNotificationOpen(true)} /></div>
-      {view !== "reader" && <header className="workspace-topbar"><label className="workspace-search"><span aria-hidden="true">⌕</span><input aria-label="全局搜索专题和知识点" placeholder="搜索专题和知识点" value={query} onFocus={() => { if (view !== "library") navigate("library"); }} onChange={event => setQuery(event.target.value)} /></label><div className="topbar-end"><NotificationBell unreadCount={notifications.unreadCount} expanded={notificationOpen} onClick={() => setNotificationOpen(true)} />{isAdmin && <button className="task-entry" onClick={() => setTaskDrawerOpen(true)}>生成任务{jobs.some(job => job.status === "pending" || job.status === "running") && <span>{jobs.filter(job => job.status === "pending" || job.status === "running").length} 进行中</span>}{!jobs.some(job => job.status === "pending" || job.status === "running") && jobs.some(job => job.status === "failed") && <span className="has-failure">有失败任务</span>}</button>}<span className="workspace-account">{userDisplayName(user)}</span></div></header>}
+      {view !== "reader" && <header className="workspace-topbar">
+        <label className="workspace-search">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <circle cx="10.5" cy="10.5" r="7" />
+            <path d="m16 16 5 5" />
+          </svg>
+          <input
+            type="search"
+            aria-label="全局搜索专题和知识点"
+            placeholder="搜索专题或知识点标题"
+            value={query}
+            onFocus={() => { if (view !== "library") navigate("library"); }}
+            onChange={event => setQuery(event.target.value)}
+          />
+        </label>
+        <div className="topbar-end"><NotificationBell unreadCount={notifications.unreadCount} expanded={notificationOpen} onClick={() => setNotificationOpen(true)} />{isAdmin && <button className="task-entry" onClick={() => setTaskDrawerOpen(true)}>生成任务{jobs.some(job => job.status === "pending" || job.status === "running") && <span>{jobs.filter(job => job.status === "pending" || job.status === "running").length} 进行中</span>}{!jobs.some(job => job.status === "pending" || job.status === "running") && jobs.some(job => job.status === "failed") && <span className="has-failure">有失败任务</span>}</button>}<span className="workspace-account">{userDisplayName(user)}</span></div>
+      </header>}
       {error && <div role="alert" className="error-banner">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {view === "home" && <MobileHome
         recommendation={publishedTopics.find(topic => topic.id === recommendations[0]?.topic_id) || publishedTopics[0] || null}
@@ -1430,7 +1446,6 @@ function TaskDrawer({ jobs, modelGroups, modelGroupsStatus, selectedModelGroupId
   return <div className="task-drawer-layer"><button className="task-drawer-backdrop" aria-label="关闭任务中心" onClick={onClose} /><aside className="task-drawer" role="dialog" aria-modal="true" aria-label="生成任务中心">
     <div className="task-drawer-head"><div><span>生成任务中心</span><h2>专题生成进度</h2></div><button ref={closeButtonRef} onClick={onClose} aria-label="关闭任务中心">×</button></div>
     <div className="task-drawer-summary"><strong>{activeCount}</strong><span>生成中</span><strong>{queuedCount}</strong><span>排队中</span><strong>{failedCount}</strong><span>待处理失败</span></div>
-    {recovery.length > 0 && <p role="status">本地恢复已发布 {recovery.filter(job => job.status === "completed").length} / {recovery.length} 个专题。重试沿用本机模型和已保存的进度。</p>}
     <label className="task-model-group">本次重试使用的模型分组<select value={modelGroups.some(group => group.id === selectedModelGroupId) ? selectedModelGroupId : ""} onChange={event => onSelectModelGroup(event.target.value)} disabled={modelGroupsStatus !== "loaded" || !modelGroups.length || bulkRunning}><option value="" disabled>{modelGroupsStatus === "loading" ? "正在加载分组…" : "请选择模型分组"}</option>{modelGroups.map(group => <option key={group.id} value={group.id}>{group.name} · {group.model}</option>)}</select></label>
     <div className="task-bulk-actions"><button type="button" onClick={onRetryAll} disabled={bulkRunning || (!canRetry && jobs.some(job => job.status === "failed" && job.raw_output?.stage !== "restore")) || !!retryingJobId || failedCount === 0}>{bulkRunning ? `提交中 ${retryAllProgress?.attempted || 0}/${retryAllProgress?.total || 0}` : `全部重试（${failedCount}）`}</button>{retryAllProgress && <p role="status" aria-live="polite">{bulkRunning ? `已提交 ${retryAllProgress.started} 项，处理 ${retryAllProgress.attempted}/${retryAllProgress.total} 项。` : `${retryAllProgress.message} 已提交 ${retryAllProgress.started}/${retryAllProgress.total} 项。`}</p>}</div>
     <div className="task-filters" role="group" aria-label="任务筛选">{([ ["all", "全部"], ["active", "进行中"], ["failed", "失败"], ["completed", "已完成"] ] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div>

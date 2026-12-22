@@ -17,8 +17,8 @@
   .mobile-bar .brand strong{font-size:15px;letter-spacing:-.3px}
   .workspace-topbar{display:none}
   .shell-view-library .workspace-topbar{display:flex;height:55px;padding:0 22px;background:#f7f9f6}
-  .shell-view-library .workspace-search{width:100%}
-  .shell-view-library .workspace-search input{width:100%}
+  .shell-view-library .workspace-search{width:100%;height:42px;background:var(--white)}
+  .shell-view-library .workspace-search input{font-size:16px}
   .shell-view-library .topbar-end{display:none}
   .library-read-desktop,.library-categories-heading button,.library-page .global-draft-results{display:none}
   .library-read-mobile{display:inline}

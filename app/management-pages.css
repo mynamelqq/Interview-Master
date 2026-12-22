@@ -179,7 +179,6 @@
   .topbar-end { gap: 0; }
   .task-entry { font-size: 11px; padding: 6px 7px; }
   .task-entry span { display: none; }
-  .workspace-search input { width: min(45vw, 260px); }
   .task-drawer { padding: 24px 18px; }
   .management-page { padding-top: 32px; }
   .management-heading { align-items: flex-start; }
