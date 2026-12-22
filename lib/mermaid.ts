@@ -31,8 +31,16 @@ function withoutFlowchartCommentary(text: string): string {
   return text.slice(0, end).trimEnd();
 }
 
-export function prepareMermaidSource(source: string): string {
+export function splitMermaidCaption(source: string) {
   const text = diagramSource(source);
+  const match = flowchartHeader.test(text) && /\r?\n[ \t]*((?:图注|说明)[：:][^\r\n]+)$/.exec(text);
+  return match
+    ? { text: text.slice(0, match.index).trimEnd(), caption: match[1] }
+    : { text, caption: "" };
+}
+
+export function prepareMermaidSource(source: string): string {
+  const { text } = splitMermaidCaption(source);
   if (!flowchartHeader.test(text)) return repairSequenceNotes(text);
 
   // Parentheses in method calls are shape delimiters outside quoted labels.

@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import mermaid from "mermaid";
-import { isMermaidBlock, prepareMermaidSource, repairSequenceNotes } from "../lib/mermaid.ts";
+import { isMermaidBlock, prepareMermaidSource, repairSequenceNotes, splitMermaidCaption } from "../lib/mermaid.ts";
+
+test("flowcharts separate a final caption without requiring a blank line", () => {
+  const chart = "flowchart TD\r\n    A[开始 get(key)] --> B[读取桶]";
+  for (const caption of ["图注：get 不锁桶", "说明: get(key) 读取桶"]) {
+    const source = "```css\r\n" + chart + "\r\n    " + caption + "\r\n```";
+    assert.deepEqual(splitMermaidCaption(source), { text: chart, caption });
+    assert.equal(prepareMermaidSource(source), chart.replace("[开始 get(key)]", '["开始 get(key)"]'));
+  }
+  assert.equal(splitMermaidCaption(chart + "\nB --> C[图注：示例]").caption, "");
+});
 
 test("flowcharts quote Java method calls even when fenced as less", () => {
   const source = `flowchart TD

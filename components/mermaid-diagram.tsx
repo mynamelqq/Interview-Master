@@ -1,7 +1,7 @@
 "use client";
 
 import { sessionStorageSafe } from "@/lib/browser-storage";
-import { prepareMermaidSource } from "@/lib/mermaid";
+import { prepareMermaidSource, splitMermaidCaption } from "@/lib/mermaid";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -96,10 +96,10 @@ function enqueueMermaidRender(task: () => Promise<void>) {
 }
 
 export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source: string }) {
-  return <MermaidPreview key={source} source={source} />;
+  return <MermaidPreview key={source} source={source} caption={splitMermaidCaption(source).caption} />;
 });
 
-function MermaidPreview({ source }: { source: string }) {
+function MermaidPreview({ source, caption }: { source: string; caption: string }) {
   const figureRef = useRef<HTMLElement>(null);
   const [svg, setSvg] = useState(() => readCachedSvg(source));
   const [visible, setVisible] = useState(() => !!readCachedSvg(source));
@@ -241,6 +241,7 @@ function MermaidPreview({ source }: { source: string }) {
       {svg && <button ref={expandRef} type="button" className="mermaid-expand" onClick={() => { setActualSize(false); setExpanded(true); }}>放大查看<span aria-hidden="true">↗</span></button>}
     </figcaption>
     {svg ? <div className="mermaid-viewport">{!expanded && <div className="mermaid-svg" dangerouslySetInnerHTML={{ __html: svg }} />}</div> : <div className="mermaid-loading" role="status">正在绘制图表…</div>}
+    {svg && caption && <div className="mermaid-caption">{caption}</div>}
     {svg && <details onToggle={event => setSourceOpen(event.currentTarget.open)}><summary>查看图表源码</summary>{sourceOpen && <pre><code>{source}</code></pre>}</details>}
     {expanded && createPortal(<div className="mermaid-modal" role="dialog" aria-modal="true" aria-label="放大查看知识图表">
       <div className="mermaid-modal-toolbar"><strong>图解</strong><span>拖动滚动区域查看完整图表</span><button type="button" onClick={() => setActualSize(value => !value)}>{actualSize ? "适应窗口" : "原始大小"}</button><button ref={closeRef} type="button" onClick={() => setExpanded(false)} aria-label="关闭图解">关闭 ×</button></div>

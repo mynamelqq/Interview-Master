@@ -49,8 +49,9 @@
 .mermaid-expand span { font-size: 14px; line-height: 1; }
 
 .mermaid-viewport { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 4px 0; scrollbar-color: #b7c6d9 transparent; user-select: none; -webkit-user-select: none; }
-.mermaid-svg { display: flex; justify-content: center; width: max-content; min-width: 100%; pointer-events: none; }
-.mermaid-svg svg { display: block; flex: none; width: auto; max-width: none !important; height: auto; }
+.mermaid-svg { display: flex; justify-content: center; width: 100%; pointer-events: none; }
+.mermaid-svg > svg { display: block; flex: none; width: auto; max-width: 100% !important; height: auto; max-height: 82svh; }
+.mermaid-caption { margin-top: 8px; color: #52647a; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 
 .mermaid-modal { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #f5f7fa; color: #243249; }
 .mermaid-modal-toolbar { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px clamp(16px, 3vw, 40px); border-bottom: 1px solid #dce4ef; background: #fff; }
