@@ -7,7 +7,8 @@ import { useRouter } from "next/navigation";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getBrowserClient } from "@/lib/supabase";
 import type { Category, GenerationJob, KnowledgePoint, Topic } from "@/lib/types";
-import { InlineText, MarkdownContent } from "@/components/markdown-content";
+import { MarkdownContent } from "@/components/markdown-content";
+import { PointNotes } from "@/components/point-notes";
 import { PointContent } from "@/components/point-content";
 import { InterviewFollowups } from "@/components/interview-followups";
 import { normalizeMarkdown } from "@/lib/markdown";
@@ -1812,8 +1813,7 @@ const PointBlock = memo(function PointBlock({ point, visuals, isFavorite, exclud
       <div className="content-section"><PointContent content={point.content_md || (canEdit ? "暂无内容，点击编辑补充知识讲解。" : "暂无内容。")} hideMermaid={visuals.some(visual => visual.replaces_mermaid)} /></div>
       <PointVisuals visuals={visuals} />
       {point.example_md && <div className="content-section example-section"><strong className="reading-example-label">示例</strong><MarkdownContent content={point.example_md} /></div>}
-      {point.common_mistakes?.length > 0 && <div className="mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
-      {point.key_takeaways?.length > 0 && <div className="takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
+      <PointNotes point={point} />
       {point.interview_questions?.length > 0 && <details className="followups" onToggle={event => setFollowupOpen(event.currentTarget.open)}><summary>面试追问（{point.interview_questions.length}）</summary>{followupOpen && <InterviewFollowups point={point} canGenerate={canEdit} onGenerate={onGenerateAnswer} />}</details>}
       <div className="point-actions"><div className="point-action-group"><span className="point-action-label">知识管理</span><button onClick={() => void onControl(point.id, isFavorite ? "unfavorite" : "favorite")} aria-pressed={isFavorite}>{isFavorite ? "★ 已收藏" : "☆ 收藏"}</button>{canEdit && <button className="edit-link" onClick={() => { setContent(point.content_md || ""); setEditing(true); }}>编辑</button>}<details className="point-more" onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>更多</summary><button onClick={() => void onControl(point.id, excluded ? "restore" : "exclude")}>{excluded ? "恢复推荐" : "暂不推荐 7 天"}</button><PointFeedbackForm point={point} userId={userId} offline={offline} /></details></div>{canEdit && <div className="point-action-group point-check-group"><span className="point-action-label">内容校验</span><span className={`point-check-status ${point.verification_status === "verified" ? "verified" : ""}`}>{point.verification_status === "verified" ? "已校验" : "待校验"}</span>{point.verification_status !== "verified" && <button className="verify-link" onClick={() => onVerify(point)}>标记已校验</button>}</div>}{mastery >= 3 && <span className="mastery-inline mastered">已掌握</span>}</div>
     </>}

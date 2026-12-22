@@ -242,7 +242,48 @@ html[data-theme="dark"] .reader-mode-read :is(.reader-right a.active, .reader-ca
   overflow-wrap: anywhere;
 }
 
-:is(.takeaways, .mistakes, .focus-takeaways, .focus-mistakes, .card-detail) li + li {
+.point-note {
+  --note-accent: #195db1;
+  --note-paper: var(--focus-paper, var(--white));
+  margin: 1.4em 0;
+  padding: .85em 1em;
+  border-left: 4px solid var(--note-accent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--note-accent) 7%, var(--note-paper));
+  font-size: var(--focus-text-size, 16px);
+  line-height: var(--focus-leading, 1.75);
+}
+
+.point-note-mistake { --note-accent: #b44115; }
+.point-note + .point-note { margin-top: -.5em; }
+
+:is(html[data-theme="dark"] .point-block, .focus-bg-dark) .point-note-takeaway {
+  --note-accent: #90c2ff;
+}
+
+:is(html[data-theme="dark"] .point-block, .focus-bg-dark) .point-note-mistake {
+  --note-accent: #ffad80;
+}
+
+.point-note-title {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  margin-bottom: .45em;
+  color: var(--note-accent);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.point-note ul {
+  list-style: disc;
+  padding-left: 1.25em;
+  margin: 0;
+}
+
+.point-note li::marker { color: var(--note-accent); }
+
+:is(.point-note, .card-detail) li + li {
   margin-top: .35em;
 }
 

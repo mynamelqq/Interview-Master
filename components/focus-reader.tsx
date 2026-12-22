@@ -3,7 +3,8 @@
 import { localStorageSafe } from "@/lib/browser-storage";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { InlineText, MarkdownContent } from "@/components/markdown-content";
+import { MarkdownContent } from "@/components/markdown-content";
+import { PointNotes } from "@/components/point-notes";
 import { PointContent } from "@/components/point-content";
 import { PointVisuals } from "@/components/point-visuals";
 import type { Visual } from "@/lib/visual-enhancement";
@@ -39,8 +40,7 @@ const FocusPointItem = memo(function FocusPointItem({ point, visuals, canGenerat
     <PointContent content={point.content_md || "暂无正文"} hideMermaid={visuals.some(visual => visual.replaces_mermaid)} />
     <PointVisuals visuals={visuals} />
     {point.example_md && <div className="focus-example"><strong className="reading-example-label">示例</strong><MarkdownContent content={point.example_md} /></div>}
-    {point.key_takeaways?.length > 0 && <div className="focus-takeaways"><strong>补充要点</strong><ul>{point.key_takeaways.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
-    {point.common_mistakes?.length > 0 && <div className="focus-mistakes"><strong>易错点</strong><ul>{point.common_mistakes.map((item, index) => <li key={index}><InlineText text={item} /></li>)}</ul></div>}
+    <PointNotes point={point} />
     {point.interview_questions?.length > 0 && <details className="focus-questions" onToggle={event => setQuestionsOpen(event.currentTarget.open)}><summary>面试追问 · {point.interview_questions.length} 题</summary>{questionsOpen && <InterviewFollowups point={point} canGenerate={canGenerateAnswers} onGenerate={onGenerateAnswer} />}</details>}
   </section>;
 });
