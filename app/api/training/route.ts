@@ -83,7 +83,7 @@ export async function POST(request: Request) {
       ]);
       if (signup?.error) return failure("暂时无法读取报名状态，请重试", 503);
       const warnings = [
-        admin && training && !service && "服务端未配置 SUPABASE_SERVICE_ROLE_KEY，无法加载额度和复习记录",
+        admin && training && !service && "服务端未配置 SUPABASE_SECRET_KEY，无法加载额度和复习记录",
         error && "题目状态暂时无法读取",
         balance?.error && "点评额度暂时无法读取",
         history?.error && "复习记录暂时无法读取",
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
       if (admin && warnings.length) {
         const failures = [balance, history, orders].filter(result => result?.error);
         if (failures.some(result => result?.status === 401 || /invalid api key/i.test(result?.error?.message ?? ""))) {
-          warnings.push("Supabase 拒绝了服务端认证，请核对生产环境 SUPABASE_SERVICE_ROLE_KEY 是否为本项目有效的服务端密钥");
+          warnings.push("Supabase 拒绝了服务端认证，请核对生产环境 SUPABASE_SECRET_KEY 是否为本项目有效的服务端密钥");
         } else if (failures.some(result => result?.status === 403)) {
           warnings.push("服务端数据库权限不足，请检查密钥角色与函数授权");
         } else if (failures.length) {

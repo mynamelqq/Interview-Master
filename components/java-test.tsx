@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { localStorageSafe } from "@/lib/browser-storage";
 import Link from "next/link";
 import {recordStudy} from "./study-visit";
 import { topics } from "@/lib/java-topics";
@@ -13,11 +14,40 @@ const sample = {
   explanation: "如果昵称参与 hashCode()，改名后查找可能走到另一个桶。用不变的用户 ID 作键更稳妥。",
 };
 
+const progressKey = "java-quiz:v1";
+
 export function JavaTest({ preview = false }: { preview?: boolean }) {
   const [round, setRound] = useState(topics);
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState<number | null>(null);
   const [misses, setMisses] = useState<typeof topics>([]);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (preview) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = JSON.parse(localStorageSafe.getItem(progressKey) || "null");
+        if (!saved || !Array.isArray(saved.round) || !Array.isArray(saved.misses)) return;
+        const restored = topics.filter(t => saved.round.includes(t.slug));
+        if (!restored.length || restored.length !== saved.round.length ||
+          !Number.isInteger(saved.index) || saved.index < 0 || saved.index > restored.length) return;
+        setRound(restored);
+        setIndex(saved.index);
+        setMisses(restored.slice(0, saved.index).filter(t => saved.misses.includes(t.slug)));
+        if (Number.isInteger(saved.choice) && restored[saved.index]?.choices[saved.choice]) setChoice(saved.choice);
+      } catch {
+        localStorageSafe.removeItem(progressKey);
+      } finally {
+        setReady(true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [preview]);
+  useEffect(() => {
+    if (ready && !preview) localStorageSafe.setItem(progressKey, JSON.stringify({
+      round: round.map(t => t.slug), index, choice, misses: misses.map(t => t.slug),
+    }));
+  }, [ready, preview, round, index, choice, misses]);
   const current = preview ? sample : round[index];
   function restart(weakOnly: boolean) {
     setRound(weakOnly ? misses : topics);
@@ -25,6 +55,7 @@ export function JavaTest({ preview = false }: { preview?: boolean }) {
     setChoice(null);
     setMisses([]);
   }
+  if (!preview && !ready) return <p role="status">正在恢复自测进度…</p>;
   return (
     <div className="im-paper" id="test" tabIndex={-1} aria-live="polite">
       {current ? (
@@ -100,13 +131,13 @@ export function JavaTest({ preview = false }: { preview?: boolean }) {
               ? "建议先复习这些专题，点击查看讲解。"
               : "本轮全部答对！试试用自己的话讲解技术细节。"}
           </p>
-          <div className="im-actions">
-            {misses.map((t) => (
-              <Link key={t.slug} href={"/java/" + t.slug} target="_blank">
-                {t.title} ↗
-              </Link>
-            ))}
-          </div>
+          {misses.map(t => (
+            <div className="im-bank-meta" key={t.slug}>
+              <Link href={"/java/" + t.slug} target="_blank">{t.title} ↗</Link>
+              <Link href={"/questions?topic=" + t.slug}>选题练习</Link>
+              <Link href={"/practice?tab=train&topic=" + t.slug}>AI 作答</Link>
+            </div>
+          ))}
           <div className="im-actions">
             {!!misses.length && (
               <button className="im-btn" onClick={() => restart(true)}>
@@ -116,9 +147,12 @@ export function JavaTest({ preview = false }: { preview?: boolean }) {
             <button className="im-outline" onClick={() => restart(false)}>
               重新自测
             </button>
-            <Link href="/practice">去练习作答</Link>
+            <Link href={misses.length ? "/practice?tab=train&topic=" + misses[0].slug : "/practice"}>
+              {misses.length ? "先练" + misses[0].title : "去练习作答"}
+            </Link>
           </div>
-          <small>结果仅反映本轮选择题表现，刷新页面后清空。</small>
+          <small>本轮进度保存在当前浏览器，清除站点数据后会丢失。AI 作答中的遗漏会安排到期复习。</small>
+          <Link href="/practice?tab=due">查看到期复习</Link>
         </>
       )}
     </div>

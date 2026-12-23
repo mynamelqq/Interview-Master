@@ -1,6 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 
-const { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_ANON_KEY: key, GENERATION_WORKER_EMAIL: email, GENERATION_WORKER_PASSWORD: password, GENERATION_WORKER_ORIGIN: origin } = process.env;
+import { publishableKey } from "../lib/supabase-publishable.mjs";
+
+const key = publishableKey();
+const { NEXT_PUBLIC_SUPABASE_URL: url, GENERATION_WORKER_EMAIL: email, GENERATION_WORKER_PASSWORD: password, GENERATION_WORKER_ORIGIN: origin } = process.env;
 if (!url || !key || !email || !password || !origin) throw new Error("Missing generation worker configuration");
 const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 let stopping = false;

@@ -6,6 +6,7 @@ const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 import { useEffect, useRef, useState } from "react";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { getBrowserClient } from "@/lib/supabase";
+import { publishableKey } from "@/lib/supabase-publishable.mjs";
 import { normalizeDisplayName } from "@/lib/user-profile";
 import { sessionStorageSafe } from "@/lib/browser-storage";
 
@@ -16,7 +17,7 @@ const labels = { password: "欢迎回来", signup: "创建账户", email: "验�
 
 function recoveryClient() {
   // Never publish a recovery session to the workspace auth listener.
-  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, publishableKey()!, {
     auth: {
       storageKey: "im-reset-only",
       persistSession: false,
@@ -28,7 +29,7 @@ function recoveryClient() {
 
 async function confirmationEnabled() {
   const response = await fetch(process.env.NEXT_PUBLIC_SUPABASE_URL + "/auth/v1/settings", {
-    headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY! },
+    headers: { apikey: publishableKey()! },
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
   });

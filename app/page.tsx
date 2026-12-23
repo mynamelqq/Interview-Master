@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { JavaTest } from "@/components/java-test";
 import { PublicFrame } from "@/components/public-frame";
 import { topics } from "@/lib/java-topics";
+import { publicQuestions } from "@/lib/public-questions";
 
 export const metadata = {
   title: "Java 后端面试自测与 AI 作答训练 | Interview Master",
@@ -13,6 +14,7 @@ export const metadata = {
 export default async function Home({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
   const { mode } = await searchParams;
   if (mode === "cards" || mode === "continue") redirect("/workspace?mode=" + mode);
+  const questions = await publicQuestions();
   return (
     <PublicFrame>
       <section className="im-hero">
@@ -23,19 +25,26 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
             <br />
             这题你怎么答？
           </h1>
-          <p>用 {topics.length} 道题找出薄弱点，做完可以只练错题。想练表达，也可以先看看 AI 怎么点评。</p>
+          <p>先用 {topics.length} 道自测题找出薄弱点，再用开发场景练习表达。AI 会指出你遗漏的要点，安排下次复习。</p>
           <div className="im-actions">
-            <Link className="im-btn" href="/quiz">
-              免费自测 <span>→</span>
-            </Link>
-            <a className="im-outline" href="#feedback">看 AI 点评示例</a>
+            <Link className="im-btn" href="/questions">浏览题库{questions?.length ? " · " + questions.length + " 题" : ""}</Link>
+            <Link className="im-outline" href="/quiz">免费自测</Link>
           </div>
-          <small>自测和专题免登录，提交文字回答需登录。</small>
+          <small>浏览和自测免登录，提交点评需登录。<a href="#feedback"><u>看 AI 点评示例</u></a></small>
         </div>
         <div className="im-notebook">
           <JavaTest preview />
         </div>
       </section>
+      {!!questions?.length && <section className="im-article im-bank">
+        <div className="im-bank-meta"><h2>精选场景题</h2><Link href="/questions">全部 {questions.length} 题 →</Link></div>
+        {topics.flatMap(t => {
+          const q = questions.find(item => item.topic === t.slug);
+          return q ? [<Link key={q.id} className="im-question" href={"/questions/" + q.id}>
+            <span>{t.title}</span><strong>{q.question}</strong><b aria-hidden="true">›</b>
+          </Link>] : [];
+        }).slice(0, 3)}
+      </section>}
       <section id="library" className="im-library">
         <h2>Java 后端核心专题</h2>
         <p>点开任一题，免费查看场景示例、面试追问、参考回答和原始资料。</p>
@@ -72,7 +81,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
           <small>回看点评，重练到期的题目</small>
         </Link>
         <Link href="/practice?tab=pass">
-          <strong>兑换会员与开售提醒</strong>
+          <strong>会员权益与兑换</strong>
           <small>查看免费额度和 30 天体验权益</small>
         </Link>
         <Link href="/practice?tab=pilot">
@@ -85,7 +94,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
         <details>
           <summary>哪些内容免费？</summary>
           <p>
-            自测和 10 个专题可直接阅读。文字训练开放后，免费账号每天有 3 次点评。冲刺卡计划价 39
+            题库、自测和 {topics.length} 个专题可直接浏览。文字训练开放后，免费账号每天有 3 次点评。冲刺卡计划价 39
             元，内测阶段暂不收款。
           </p>
         </details>

@@ -1298,7 +1298,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
   }
 
   if (!ready) return <div className="center-screen">{error ? <><p role="alert">{error}</p><button type="button" onClick={() => window.location.reload()}>重新加载</button></> : "正在载入知识库…"}</div>;
-  if (!db) return <div className="center-screen setup"><div className="brand-mark">IM</div><h1>Interview Master</h1><p>先配置 Supabase 环境变量并执行数据库迁移，即可开始使用。</p><code>NEXT_PUBLIC_SUPABASE_URL · NEXT_PUBLIC_SUPABASE_ANON_KEY</code></div>;
+  if (!db) return <div className="center-screen setup"><div className="brand-mark">IM</div><h1>Interview Master</h1><p>先配置 Supabase 环境变量并执行数据库迁移，即可开始使用。</p><code>NEXT_PUBLIC_SUPABASE_URL · NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code></div>;
   if (!user) return <AuthScreen />;
 
   const cardReviewActive = view === "reader" && !focus && !!selected && mode === "cards" && reviewsReady;
@@ -1309,6 +1309,7 @@ export function Workspace({ initialTopicId }: { initialTopicId?: string }) {
       <div className="sidebar-caption">工作空间</div>
       <nav className="nav-list" aria-label="主导航">
         {isAdmin && !offline && <button onClick={()=>router.push("/operations")}><span>▥</span>运营中心</button>}
+        {!offline && <button onClick={() => router.push("/questions")}><span>☷</span>面试题库</button>}
         {!offline && <button onClick={() => router.push("/practice")}><span>◎</span>AI 面试训练</button>}
         <button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}><span>⌂</span>学习首页</button>
         <button className={view === "browse" ? "active" : ""} onClick={() => navigate("browse")}><span>◈</span>随便看看</button>
@@ -1546,7 +1547,7 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
     return () => window.removeEventListener("scroll", updateVisibility);
   }, []);
   const [preferences, setPreferences] = useState<LibraryPreferences>(DEFAULT_LIBRARY_PREFERENCES);
-  const { categoryFilter, readingFilter, sort, layout } = preferences;
+  const { readingFilter, sort, layout } = preferences;
   useEffect(() => {
     const saved = readLibraryPreferences(userId, localStorageSafe);
     queueMicrotask(() => setPreferences(saved));
@@ -1602,6 +1603,7 @@ function LibraryPanel({ topics, drafts, categories, insights, insightsStatus, to
       availableCategories: categories.filter(category => counts.has(category.id)),
     };
   }, [categories, topics]);
+  const categoryFilter = categoryCounts.has(preferences.categoryFilter) ? preferences.categoryFilter : "all";
   const visible = useMemo(() => {
     const filtered = topics.filter(topic => {
       const insight = insights[topic.id] || noInsight;

@@ -2,6 +2,7 @@
 
 import type { PointRecommendation } from "@/lib/point-recommendations";
 import type { Topic } from "@/lib/types";
+import { useRouter } from "next/navigation";
 
 export function MobileHome({ recommendation, recommendations, topics, continueTopic, continuePoint, topicCount, favoriteCount, savedCount, activeJobCount, canManage, offline, loading, recommendationStatus, canMore, categoryName, onRead, onPointRead, onCards, onContinue, onRandomTopic, onMore, onLibrary, onFavorites, onNotes, onTasks, onCreate }: {
   recommendation: Topic | null;
@@ -32,6 +33,7 @@ export function MobileHome({ recommendation, recommendations, topics, continueTo
   onCreate: () => void;
 }) {
   const recentTopics = topics.slice(0, 3);
+  const router = useRouter();
   return <section className="mobile-home" aria-label="手机学习首页">
     <div className="mobile-home-intro"><span className="mobile-home-kicker">学习首页</span><h1>今天想看点什么？</h1><p>从上次停下的地方继续，或挑一个新专题。</p></div>
     {offline && <p className="mobile-offline-banner" role="status">当前离线。已保存的 {savedCount} 个专题可以继续阅读。</p>}
@@ -40,6 +42,10 @@ export function MobileHome({ recommendation, recommendations, topics, continueTo
     {continueTopic && <section className="mobile-home-section"><div className="mobile-section-title"><h2>继续阅读</h2></div><button className="mobile-continue-entry" onClick={onContinue}><span><strong>{continueTopic.title}</strong><small>{continuePoint ? `上次看到：${continuePoint}` : "从专题开头继续"}</small></span><span aria-hidden="true">→</span></button></section>}
 
     <nav className="mobile-home-shortcuts" aria-label="学习快捷入口">
+      {!offline && <>
+        <button onClick={() => router.push("/questions")}><span aria-hidden="true">☷</span><strong>面试题库</strong><small>按方向选题</small></button>
+        <button onClick={() => router.push("/practice")}><span aria-hidden="true">◎</span><strong>AI 面试训练</strong><small>作答与复习</small></button>
+      </>}
       <button onClick={onLibrary}><span aria-hidden="true">▤</span><strong>知识库</strong><small>浏览全部专题</small></button>
       <button onClick={onFavorites}><span aria-hidden="true">☆</span><strong>我的收藏</strong><small>{favoriteCount ? `${favoriteCount} 个知识点` : "回看重点"}</small></button>
       <button onClick={onNotes}><span aria-hidden="true">✎</span><strong>我的笔记</strong><small>整理自己的理解</small></button>

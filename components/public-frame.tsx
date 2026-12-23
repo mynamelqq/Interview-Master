@@ -16,10 +16,10 @@ export function PublicFrame({ children }: { children: ReactNode }) {
             Interview Master
           </Link>
           <div className="im-links">
-            <Link href="/#library">免费专题</Link>
+            <Link href="/questions">面试题库</Link>
+            <Link href="/quiz">免费自测</Link>
             <Link href="/practice">AI 训练</Link>
-            <Link href="/practice?tab=pass">会员中心</Link>
-            <Link href="/practice?tab=pilot">内测报名</Link>
+            <Link href="/practice?tab=due">我的复习</Link>
           </div>
           <Link className="im-login" href="/workspace">
             登录 / 工作台
@@ -28,6 +28,8 @@ export function PublicFrame({ children }: { children: ReactNode }) {
       </header>
       <main>{children}</main>
       <footer>
+        <Link href="/#library">免费专题</Link>
+        <Link href="/practice?tab=pass">会员中心</Link>
         <Link href="/terms">用户协议</Link><Link href="/privacy">隐私政策</Link>
         <Link href="/practice?tab=pilot">参加 Java 求职内测</Link>
       </footer>

@@ -20,7 +20,7 @@
   .shell-view-library .workspace-search{width:100%;height:42px;background:var(--white)}
   .shell-view-library .workspace-search input{font-size:16px}
   .shell-view-library .topbar-end{display:none}
-  .library-read-desktop,.library-categories-heading button,.library-page .global-draft-results{display:none}
+  .library-read-desktop,.library-page .global-draft-results{display:none}
   .library-read-mobile{display:inline}
   .home-page{display:none}
   .mobile-home,.mobile-profile{display:block;padding:30px 22px calc(108px + env(safe-area-inset-bottom));max-width:560px;margin:auto}

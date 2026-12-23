@@ -26,6 +26,10 @@ test("public quiz explains answers and can repeat only missed questions", async 
     await page.getByRole("button", { name: /下一题|查看结果/ }).click();
   }
   await expect(page.getByText("本轮答对 9 / 10 题")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("本轮答对 9 / 10 题")).toBeVisible();
+  await expect(page.getByRole("link", { name: "选题练习" })).toHaveAttribute("href", "/questions?topic=collections");
+  await expect(page.getByRole("link", { name: "AI 作答" })).toHaveAttribute("href", "/practice?tab=train&topic=collections");
   await page.getByRole("button", { name: "重练错题" }).click();
   await page.locator(".im-options button").nth(1).click();
   await page.getByRole("button", { name: "查看结果" }).click();
@@ -38,6 +42,25 @@ test("public quiz explains answers and can repeat only missed questions", async 
   await page.getByRole("link", { name: "登录或注册" }).click();
   await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("back")).toBe("/practice?tab=train&topic=redis");
+});
+
+test("published questions support search and carry the selected exercise through login", async ({ page }) => {
+  await page.goto("/questions");
+  test.skip(!process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL === "https://example.supabase.co", "Needs a configured catalogue");
+  await page.getByLabel("筛选专题").selectOption("collections");
+  await page.getByLabel("搜索题库").fill("bigdecimal");
+  const row = page.locator(".im-question").first();
+  await expect(row).toHaveAttribute("href", "/questions/collections-2");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await row.click();
+  await expect(page.locator("h1")).toContainText("BigDecimal");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("textbox").fill("先明确比较规则");
+  await page.getByRole("button", { name: "进入 AI 训练" }).click();
+  await page.getByRole("link", { name: "登录或注册" }).click();
+  await expect(page).toHaveURL(/workspace/);
+  expect(new URL(page.url()).searchParams.get("back")).toBe("/practice?tab=train&topic=collections&question=collections-2");
+  expect(await page.evaluate(() => sessionStorage.getItem("training-draft:collections-2"))).toBe("先明确比较规则");
 });
 
 test("private endpoints reject anonymous users and invalid payment callbacks", async ({ request }) => {

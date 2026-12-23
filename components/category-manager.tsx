@@ -15,6 +15,8 @@ export function CategoryManager({ categories, userId, onSaved, onClose }: {
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const busy = saving || deletingId !== null;
   const [message, setMessage] = useState("");
   const paths = categoryPaths(categories);
   const byId = new Map(categories.map(category => [category.id, category]));
@@ -36,8 +38,35 @@ export function CategoryManager({ categories, userId, onSaved, onClose }: {
     setParentId("");
   }
 
+  async function deleteCategory(category: Category, path: string) {
+    if (busy || category.user_id !== userId) return;
+    const db = getBrowserClient();
+    if (!db) { setMessage("数据库尚未配置。"); return; }
+    if (!window.confirm(`确定删除分类「${path}」吗？直属专题将移至“未分类”，直属子分类将变为一级分类。此操作无法撤销。`)) return;
+
+    setDeletingId(category.id);
+    setMessage("");
+    try {
+      const { data, error } = await db.from("categories").delete()
+        .eq("id", category.id).eq("user_id", userId).select("id").maybeSingle();
+      if (error || !data) {
+        setMessage(error?.message || "分类未能删除，请刷新后重试。");
+        return;
+      }
+      if (editingId === category.id) resetForm();
+      else if (parentId === category.id) setParentId("");
+      await onSaved();
+      setMessage(`已删除分类「${category.name}」。`);
+    } catch {
+      setMessage("无法确认删除结果，请刷新知识库查看。");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const trimmed = name.trim();
     if (!trimmed || trimmed.length > 80) { setMessage("分类名称应为 1 至 80 个字符。"); return; }
     if (categories.some(category => category.id !== editingId && category.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase())) {
@@ -76,10 +105,25 @@ export function CategoryManager({ categories, userId, onSaved, onClose }: {
         const category = byId.get(path.id)!;
         return category.id !== editingId && (!editingId || !isDescendantOf(category, editingId));
       }).map(path => <option key={path.id} value={path.id}>{path.path}</option>)}</select></label>
-      <button type="submit" disabled={saving}>{saving ? "保存中…" : editingId ? "保存修改" : "新增分类"}</button>
-      {editingId && <button type="button" onClick={resetForm}>取消编辑</button>}
+      <button type="submit" disabled={busy}>{saving ? "保存中…" : editingId ? "保存修改" : "新增分类"}</button>
+      {editingId && <button type="button" disabled={busy} onClick={resetForm}>取消编辑</button>}
     </form>
     {message && <p role="status">{message}</p>}
-    <div className="category-manager-list">{paths.map(path => <div key={path.id}><span>{path.path}</span><button type="button" onClick={() => { const category = byId.get(path.id)!; setEditingId(category.id); setName(category.name); setParentId(category.parent_id || ""); setMessage(""); }}>编辑</button></div>)}</div>
+    <div className="category-manager-list">{paths.map(({ id, path }) => {
+      const category = byId.get(id)!;
+      if (category.user_id !== userId) return null;
+      return <div key={id}>
+        <span title={path}>{path}</span>
+        <button type="button" disabled={busy} onClick={() => {
+          setEditingId(id);
+          setName(category.name);
+          setParentId(category.parent_id || "");
+          setMessage("");
+        }}>编辑</button>
+        <button type="button" className="category-delete" disabled={busy} aria-label={`删除分类${path}`} onClick={() => void deleteCategory(category, path)}>
+          {deletingId === id ? "删除中…" : "删除"}
+        </button>
+      </div>;
+    })}</div>
   </section>;
 }

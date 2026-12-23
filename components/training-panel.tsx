@@ -4,6 +4,7 @@ import { MemberCenter } from "./member-center";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { getBrowserClient } from "@/lib/supabase";
+import { sessionStorageSafe } from "@/lib/browser-storage";
 import { topics } from "@/lib/java-topics";
 import { practiceQueue, type Exercise, type TrainingState } from "@/lib/training";
 
@@ -60,7 +61,7 @@ async function send(action: string, values: object = {}) {
   return result;
 }
 
-export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) {
+export function TrainingPanel({ tab, topic, question }: { tab?: string; topic?: string; question?: string }) {
   const selected = tab && Object.hasOwn(sections, tab) ? (tab as keyof typeof sections) : "train";
   const [data, setData] = useState<TrainingState | null>();
   const [error, setError] = useState("");
@@ -69,7 +70,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
   const [pendingResult, setPendingResult] = useState("");
   const [experience, setExperience] = useState("1～3 年");
   const [filter, setFilter] = useState(topics.some((t) => t.slug === topic) ? topic : "");
-  const [chosen, setChosen] = useState("");
+  const [chosen, setChosen] = useState(selected === "train" ? question || "" : "");
   const [submitted, setSubmitted] = useState("");
   const [batch, setBatch] = useState<string[] | null>(null);
   const [now, setNow] = useState(0);
@@ -118,6 +119,7 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
         return;
       }
       if (answerId) {
+        sessionStorageSafe.removeItem("training-draft:" + answerId);
         savedId = answerId;
         setPendingResult(answerId);
         setGrading("saved");
@@ -161,7 +163,8 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
     list.find((q) => q.id === chosen) ??
     list.find((q) => (review ? q.approved === undefined : !q.feedback)) ??
     list[0];
-  const back = "/practice?tab=" + selected + (filter ? "&topic=" + filter : "");
+  const back = "/practice?tab=" + selected + (filter ? "&topic=" + filter : "") +
+    (selected === "train" && chosen ? "&question=" + chosen : "");
   return (
     <article className="im-article">
       <h1>Java 面试训练</h1>
@@ -211,17 +214,19 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
       ) : !data ? (
         <>
           {(selected === "train" || selected === "due") && (
-            <p>登录后练习已审核的场景题，查看 AI 点评和到期的薄弱题。也可以先做免登录自测。</p>
+            <p>{selected === "due" ? "登录查看 AI 点评和到期的薄弱题。自测错题可在本机免费自测中继续练习。" :
+              "登录后继续作答，查看 AI 点评和到期的薄弱题。也可以先浏览公开题库。"}</p>
           )}
           <div className="im-actions">
             <Link className="im-btn" href={"/workspace?back=" + encodeURIComponent(back)}>
               登录或注册{selected === "pilot" ? "后报名" : ""}
             </Link>
+            <Link href="/questions">浏览题库</Link>
             <Link href="/quiz">免费自测</Link>
           </div>
         </>
       ) : selected === "due" && data.historyUnavailable ? (
-        <p>复习列表暂时无法显示，可以先<Link href="/practice">浏览训练题</Link>。</p>
+        <p>复习列表暂时无法显示，可以先<Link href="/questions">浏览训练题</Link>。</p>
       ) : selected === "pilot" ? (
         data.joined ? (
           <>
@@ -387,7 +392,9 @@ export function TrainingPanel({ tab, topic }: { tab?: string; topic?: string }) 
               )}
             </div>
           )}
-          {current ? (
+          {chosen && selected === "train" && current?.id !== chosen ? (
+            <p>这道题已下架或不属于当前专题。<Link href="/questions">重新选题</Link></p>
+          ) : current ? (
             <>
               <label>
                 选择题目
@@ -471,7 +478,7 @@ function ExercisePanel({
   enabled: boolean;
   act: (name: string, values: object) => Promise<void>;
 }) {
-  const [answer, setAnswer] = useState("");
+  const [answer, setAnswer] = useState(() => review ? "" : sessionStorageSafe.getItem("training-draft:" + item.id) ?? "");
   const key = { id: item.id, version: item.version };
   return (
     <>
@@ -536,6 +543,10 @@ function ExercisePanel({
               ))}
               <p>追问 · {item.feedback.followup}</p>
               <p>{item.due ? "复习时间 " + date(item.due) : "已覆盖两个要点，暂不安排复习。"}</p>
+              <div className="im-actions">
+                <Link href="/practice?tab=due">查看到期复习</Link>
+                <Link href={"/questions?topic=" + item.topic}>继续练习同专题</Link>
+              </div>
               <small>AI 判断可能有误，请结合专题和原始资料核对。</small>
             </section>
           )}

@@ -3,6 +3,7 @@
 import { EFFECTIVE_READING_SECONDS } from "@/lib/reading-engagement";
 import { useEffect } from "react";
 import { getBrowserClient } from "@/lib/supabase";
+import { publishableKey } from "@/lib/supabase-publishable.mjs";
 
 type ActivityDelta = { knowledge_point_id: string; views: number; seconds: number; cards: number };
 
@@ -40,10 +41,11 @@ export function ReadingActivityTracker({ onViewed, onEngaged }: { onViewed: (id:
       const events = [...pending.values()];
       pending.clear();
       try {
-        if (keepalive && token && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+        const apikey = publishableKey();
+        if (keepalive && token && process.env.NEXT_PUBLIC_SUPABASE_URL && apikey) {
           const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/record_point_activity`, {
             method: "POST", keepalive: true,
-            headers: { "Content-Type": "application/json", apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+            headers: { "Content-Type": "application/json", apikey, Authorization: `Bearer ${token}` },
             body: JSON.stringify({ events }),
           });
           if (!response.ok) throw new Error("Activity save failed");

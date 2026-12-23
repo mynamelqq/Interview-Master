@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { loadEnvConfig } from "@next/env";
 loadEnvConfig(process.cwd());
 
-async function fixture(page: Page, auto = false) {
+async function fixture(page: Page, auto = false, back = "/practice?tab=pilot") {
   const calls: { path: string; body: Record<string, string | boolean> }[] = [];
   const user = { id: "00000000-0000-4000-8000-000000000001", email: "otp@example.test", user_metadata: {} };
   await page.route(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin + "/**", async (route) => {
@@ -26,7 +26,7 @@ async function fixture(page: Page, auto = false) {
       return route.fulfill({ status: 403, json: { error_code: "otp_expired", message: "Invalid" } });
     return route.fulfill({ json: path === "signup" || path === "user" ? user : {} });
   });
-  await page.goto("/workspace?back=%2Fpractice%3Ftab%3Dpilot");
+  await page.goto("/workspace?back=" + encodeURIComponent(back));
   await page.getByLabel("邮箱", { exact: true }).fill(user.email);
   return calls;
 }
@@ -83,6 +83,22 @@ test("recovery does not redirect or persist the reset session", async ({ page })
   await expect(page.getByRole("status")).toContainText("密码已更新");
   expect(calls.some((x) => x.path === "user" && x.body.password === "New-test-123")).toBe(true);
   expect(await page.evaluate(() => JSON.stringify(localStorage).includes("mock-token"))).toBe(false);
+});
+
+test("login restores the exact question and draft without submitting an answer", async ({ page }) => {
+  await fixture(page, false, "/practice?tab=train&topic=collections&question=collections-2");
+  await page.evaluate(() => sessionStorage.setItem("training-draft:collections-2", "先明确比较规则"));
+  await page.route("**/api/training", route => {
+    expect(route.request().postDataJSON().action).toBe("load");
+    return route.fulfill({ json: { available: true, balance: { remaining: 3 }, orders: [],
+      questions: [1, 2].map(n => ({ id: "collections-" + n, topic: "collections", approved: true, question: "集合题" + n })) } });
+  });
+  await page.getByRole("button", { name: "验证码登录" }).click();
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await page.getByLabel("邮箱验证码").fill("123456");
+  await page.getByRole("button", { name: "验证并登录" }).click();
+  await expect(page.getByRole("heading", { name: "集合题2" })).toBeVisible();
+  await expect(page.getByLabel("我的回答")).toHaveValue("先明确比较规则");
 });
 
 test("successful login code returns to the requested pilot page", async ({ page }) => {
