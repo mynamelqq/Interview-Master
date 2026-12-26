@@ -4,7 +4,7 @@ import { resolveModelConfig, type AiModelConfig } from "@/lib/ai-model-groups";
 import { diagramGuidance } from "@/lib/diagram-guidance";
 import { analysisEndpoint, analysisFailure, requestAnalysis } from "@/lib/visual-analysis";
 import { visualAdmin } from "@/lib/visual-auth";
-import { asExistingDiagram, diagramContext, normalizeStructures, overviewContext, pointContext, type ExistingDiagram, overviewOrder, topicVisualLimit, extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
+import { asExistingDiagram, diagramContext, normalizeStructures, pointContext, type ExistingDiagram, overviewOrder, topicVisualLimit, extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
 
 export const maxDuration = 300;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -18,13 +18,12 @@ async function analyze(topic: string, chapter: string, points: ScanPoint[], conv
     { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。严格返回 JSON。" },
     { role: "user", content: overview ? `
 专题标题：${JSON.stringify(topic)}
-仅根据标题判断是否需要整体结构图。优先画出核心实体、归属和交互，保持同一抽象层级。正文仅供核对，省略局部案例、实现细节和指标。不要把特性分类当作架构。
-只在已有图完整覆盖相同结构时去重。标签简短，字号至少 20，连线止于框边，文字单独留白。
+仅按标题判断是否需要整体结构图。画最能解释标题的简化模型，只保留同一抽象层次的核心实体、持有关系和交互。优先展示对等主体与共享资源或自上而下的内部层级。不要以标题为根列知识分类，省略具体实现和规则。只需局部流程或清单的题目可以跳过。已有图完整覆盖相同结构才算重复。
 已有图示：${JSON.stringify(diagramContext(covered))}
-${diagramGuidance}
-无需生成时返回 {"structures":[],"reason":"具体原因"}，否则返回：
-{"structures":[{"title":"整体结构标题","caption":"读图结论","rationale":"这张图如何帮助理解整体","prompt":"完整 SVG"}]}
-正文摘录：${JSON.stringify(overviewContext(points))}
+无需生成返回 {"structures":[],"reason":"原因"}。否则按以下格式描述结构，由程序排版为 SVG：
+{"structures":[{"title":"图名","caption":"一句话说明读图结论或简化范围","rationale":"帮助理解的关系","rows":[[{"id":"a","label":"主体","detail":"可选短注","tone":"neutral"}],[{"id":"b","label":"组成部分","tone":"blue"}]],"links":[{"from":"a","to":"b","kind":"line"}]}]}
+按层级自然分行，同级并列。用简短标签和可选短注，同类同色。tone 可用 neutral、blue、green、orange。连线使用节点 id，避免交叉。归属用 line，单向用 arrow，双向用 both，label 和 reverseLabel 分别表示正反向动作，可省略。
+
 ` : `
 专题：${topic}；章节：${chapter}。
 按内容需要自行判断是否配图及数量，整个专题最多保留 ${topicVisualLimit} 条。${context}

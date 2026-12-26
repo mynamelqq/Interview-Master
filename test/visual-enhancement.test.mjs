@@ -196,3 +196,22 @@ test("a requested overall structure survives detail scoring while duplicates and
   assert.deepEqual(normalizeStructures({ structures: [] }, "p"), []);
   assert.throws(() => normalizeStructures({ structures: [{ ...structure, prompt: "<svg/>" }] }, "p"), /校验/);
 });
+
+test("structure layout supports wide rows, isolated labels, and XML escaping", () => {
+  const row = Array.from({ length: 6 }, (_, i) => ({ id: String(i), label: "A & B " + i }));
+  const [result] = normalizeStructures({ structures: [{ title: "多列", rows: [row] }] }, "a");
+  assert.match(result.prompt, /A &amp; B 5/);
+  assert.equal(result.prompt.match(/<rect /g).length, 6);
+  assert.ok(visualSvg(result.prompt, true));
+});
+
+test("flat model output recovers levels and reciprocal arrows without another request", () => {
+  const rows = ["a", "b", "c"].map(id => ({ id, label: id }));
+  const links = [{ from: "a", to: "b", kind: "line" },
+    { from: "b", to: "c", kind: "arrow", label: "发送" },
+    { from: "c", to: "b", kind: "arrow", label: "接收" }];
+  const [result] = normalizeStructures({ structures: [{ title: "关系", rows, links }] }, "a");
+  assert.match(result.prompt, /发送/);
+  assert.match(result.prompt, /接收/);
+  assert.equal(result.prompt.match(/marker-end=/g).length, 2);
+});
