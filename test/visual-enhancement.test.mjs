@@ -276,3 +276,21 @@ test("crowded connector captions separate and edge labels stay inside the canvas
   assert.equal(preview.match(/<tspan /g)?.length, 2);
   assert.doesNotMatch(visualSvg(source), /tspan/);
 });
+test("reader keeps the subject overview and distributes legacy structure diagrams without changing ordinary visuals", async () => {
+  const { placeReaderVisuals } = await import("../lib/visual-enhancement.ts");
+  const points = [
+    { id: "chapter", title: "索引", parent_id: null },
+    { id: "a", title: "写入", parent_id: "chapter", content_md: "写入缓冲" },
+    { id: "b", title: "读取", parent_id: "chapter", content_md: "索引定位" },
+  ];
+  const shared = { visual_type: "svg", sort_order: -1, knowledge_point_id: "a" };
+  const index = { ...shared, title: "索引定位" };
+  const main = { ...shared, title: "存储引擎全貌" };
+  const write = { ...shared, title: "写入路径" };
+  const ordinary = { ...index, sort_order: 0 };
+  const { overview, byPoint } = placeReaderVisuals([index, main, write, ordinary], points, "存储引擎");
+  assert.deepEqual(overview, [main]);
+  assert.deepEqual(byPoint.get("a"), [ordinary, write]);
+  assert.deepEqual(byPoint.get("b"), [index]);
+  assert.deepEqual(placeReaderVisuals([index], points, "存储引擎").overview, [index]);
+});

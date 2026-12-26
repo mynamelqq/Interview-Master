@@ -9,6 +9,52 @@ export function isTopicOverview(visual: { sort_order: number; visual_type: strin
   return visual.sort_order === overviewOrder && visual.visual_type === "svg";
 }
 
+// Structure scans share a placeholder FK. Resolve their reading positions on
+// the client so already approved and offline diagrams also follow the text.
+export function placeReaderVisuals(visuals: Visual[], points: {
+  id: string; parent_id: string | null; title: string; content_md: string | null;
+}[], topic: string) {
+  const byPoint = new Map<string, Visual[]>();
+  function append(id: string, visual: Visual) {
+    const group = byPoint.get(id) ?? [];
+    group.push(visual);
+    byPoint.set(id, group);
+  }
+  const overview = visuals.filter(isTopicOverview);
+  for (const visual of visuals) {
+    if (!isTopicOverview(visual) && visual.knowledge_point_id) append(visual.knowledge_point_id, visual);
+  }
+  const targets = points.filter(point => point.parent_id);
+  if (overview.length < 2 || !targets.length) return { overview, byPoint };
+
+  // Match whole identifiers and adjacent Chinese characters without a dictionary.
+  function terms(value: string) {
+    return new Set(Array.from(value.toLowerCase().matchAll(/[a-z][a-z0-9_]+|(?=(\p{Script=Han}{2}))/gu),
+      match => match[1] || match[0]));
+  }
+  function overlap(a: Set<string>, b: Set<string>) {
+    let score = 0;
+    for (const term of a) if (b.has(term)) score += /^[a-z]/.test(term) ? 3 : 1;
+    return score;
+  }
+  const subject = terms(topic);
+  const diagrams = overview.map(visual => ({
+    visual, title: terms(visual.title), caption: terms(visual.caption || ""),
+  })).sort((a, b) => overlap(b.title, subject) - overlap(a.title, subject));
+  const sections = targets.map(point => ({
+    id: point.id, title: terms(point.title), body: terms(point.content_md || ""),
+  }));
+  for (const diagram of diagrams.slice(1)) {
+    const ranked = sections.map(point => ({
+      id: point.id,
+      score: 8 * overlap(diagram.title, point.title) + 2 * overlap(diagram.title, point.body)
+        + 2 * overlap(diagram.caption, point.title) + overlap(diagram.caption, point.body),
+    })).sort((a, b) => b.score - a.score || (byPoint.get(a.id)?.length ?? 0) - (byPoint.get(b.id)?.length ?? 0));
+    append(ranked[0].score ? ranked[0].id : sections.at(-1)!.id, diagram.visual);
+  }
+  return { overview: [diagrams[0].visual], byPoint };
+}
+
 export type VisualType = "mermaid" | "svg" | "image" | "interactive" | "table";
 export type Visual = {
   id: string;
