@@ -1,4 +1,4 @@
-import { compactMermaid } from "./diagram-guidance.ts";
+import { visualSvg } from "./visual-svg.ts";
 
 export type VisualType = "mermaid" | "svg" | "image" | "interactive" | "table";
 export type Visual = {
@@ -22,7 +22,7 @@ export type Visual = {
 
 export type VisualSuggestion = {
   point_id: string;
-  visual_type: "mermaid" | "image" | "table";
+  visual_type: "svg" | "image" | "table";
   title: string;
   caption: string;
   rationale: string;
@@ -30,16 +30,16 @@ export type VisualSuggestion = {
   complexity: number;
   relationships: number;
   benefit: number;
-  replaces_mermaid: boolean;
 };
 
 export function topicApprovals(topicId: string, visuals: Visual[], pointIds: Set<string>, drafts: Record<string, string>) {
   return visuals.flatMap(visual => {
     if (visual.topic_id !== topicId || visual.status !== "pending" ||
       !visual.knowledge_point_id || !pointIds.has(visual.knowledge_point_id) ||
-      !["mermaid", "table"].includes(visual.visual_type) ||
+      !["svg", "mermaid", "table"].includes(visual.visual_type) ||
       visual.generation_status === "running" || visual.generation_status === "failed") return [];
     const source = (drafts[visual.id] ?? visual.source_content).trim();
+    if (visual.visual_type === "svg" && !visualSvg(source)) return [];
     return source ? [{ id: visual.id, pointId: visual.knowledge_point_id, source, original: visual.source_content }] : [];
   });
 }
@@ -52,9 +52,24 @@ export function visualPriority(complexity: number, relationships: number, benefi
   return Math.round((0.4 * complexity + 0.3 * relationships + 0.3 * benefit) * 10) / 10;
 }
 
-export function isWorthVisualizing(suggestion: VisualSuggestion, mermaidOnly = false): boolean {
-  const minimum = !mermaidOnly && suggestion.visual_type === "image" ? 3 : 3.5;
-  return suggestion.benefit >= 4 && visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= minimum;
+export function isWorthVisualizing(suggestion: VisualSuggestion): boolean {
+  const image = suggestion.visual_type === "image";
+  return suggestion.benefit >= (image ? 5 : 4) &&
+    visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= (image ? 4.5 : 4);
+}
+
+export function selectVisualSuggestions(candidates: VisualSuggestion[], conversion: boolean): VisualSuggestion[] {
+  const score = (item: VisualSuggestion) => visualPriority(item.complexity, item.relationships, item.benefit);
+  const sorted = candidates.filter(item => isWorthVisualizing(item) && (!conversion || item.visual_type === "svg"))
+    .sort((a, b) => score(b) - score(a) || Number(a.visual_type === "image") - Number(b.visual_type === "image"));
+  const selected: VisualSuggestion[] = [];
+  for (const item of sorted) {
+    if (selected.some(other => other.point_id === item.point_id || other.title === item.title ||
+      (other.visual_type === "image" && item.visual_type === "image"))) continue;
+    selected.push(item);
+    if (selected.length === 3) break;
+  }
+  return selected;
 }
 
 export function extractMermaid(content: string): string[] {
@@ -160,12 +175,14 @@ export function normalizeVisualSuggestions(data: unknown, pointIds: Set<string>)
   return root.suggestions.flatMap(entry => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as Record<string, unknown>;
-    if (typeof item.point_id !== "string" || !pointIds.has(item.point_id) || !["mermaid", "image", "table"].includes(String(item.visual_type))) return [];
+    if (typeof item.point_id !== "string" || !pointIds.has(item.point_id)) return [];
+    if (item.visual_type !== "svg" && item.visual_type !== "image" && item.visual_type !== "table") return [];
     const score = [item.complexity, item.relationships, item.benefit].map(value => Number(value));
     if (score.some(value => !Number.isFinite(value) || value < 0 || value > 5)) return [];
     if (typeof item.title !== "string" || !item.title.trim() || typeof item.prompt !== "string" || !item.prompt.trim()) return [];
-    const prompt = item.visual_type === "mermaid" ? compactMermaid(item.prompt) : item.prompt.trim().slice(0, 3000);
+    const prompt = item.visual_type === "svg" ? visualSvg(item.prompt) : item.prompt.trim().slice(0, 3000);
     if (!prompt) return [];
+    if (item.visual_type === "table" && (/^\s*(?:```|~~~)/m.test(prompt) || !prompt.includes("|"))) return [];
     return [{
       point_id: item.point_id,
       visual_type: item.visual_type as VisualSuggestion["visual_type"],
@@ -174,7 +191,6 @@ export function normalizeVisualSuggestions(data: unknown, pointIds: Set<string>)
       rationale: typeof item.rationale === "string" ? item.rationale.trim().slice(0, 300) : "",
       prompt,
       complexity: score[0], relationships: score[1], benefit: score[2],
-      replaces_mermaid: item.replaces_mermaid === true,
     }];
   });
 }

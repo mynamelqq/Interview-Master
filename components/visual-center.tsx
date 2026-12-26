@@ -12,6 +12,8 @@ import { localStorageSafe } from "@/lib/browser-storage";
 import type { AiModelGroup } from "@/lib/ai-model-groups";
 import type { KnowledgePoint, Topic } from "@/lib/types";
 import type { Visual } from "@/lib/visual-enhancement";
+import { SvgDiagram } from "@/components/point-visuals";
+import { visualSvg } from "@/lib/visual-svg";
 import { extractMermaid, topicApprovals } from "@/lib/visual-enhancement";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MermaidDiagram } from "@/components/mermaid-diagram";
@@ -520,7 +522,7 @@ export function VisualCenter() {
           const { data, error } = await client.from("knowledge_point_visuals")
             .update(item.source === item.original ? update : { ...update, source_content: item.source })
             .eq("topic_id", topicId).eq("id", item.id).eq("knowledge_point_id", item.pointId)
-            .eq("status", "pending").in("visual_type", ["mermaid", "table"]).in("generation_status", ["idle", "completed"])
+            .eq("status", "pending").in("visual_type", ["svg", "mermaid", "table"]).in("generation_status", ["idle", "completed"])
             .select("id,source_content").maybeSingle();
           if (error) throw error;
           if (data) approved.set(data.id, data.source_content);
@@ -546,6 +548,9 @@ export function VisualCenter() {
     try {
       const source = drafts[visual.id]?.trim() ?? visual.source_content;
       if (action === "approve" && !source) throw new Error("图示内容不能为空");
+      if (visual.visual_type === "svg" && (action === "save" || action === "approve") && !visualSvg(source)) {
+        throw new Error("请先修正 SVG 源码再保存或审核");
+      }
       const status: ReviewTab = action === "approve" ? "approved" : action === "reject" ? "rejected" : action === "restore" ? "pending" : visual.status;
       const { error: saveError } = await db.from("knowledge_point_visuals").update({ source_content: source, status, updated_at: new Date().toISOString() }).eq("id", visual.id);
       if (saveError) throw saveError;
@@ -603,14 +608,14 @@ export function VisualCenter() {
     {selected ? <>
       <section className="visual-overview" aria-label="专题视觉概况"><div><h2>{selected.title}</h2><p>图示和知识正文分开保存，审核通过后才会出现在阅读页。</p></div><dl><div><dt>知识点</dt><dd>{points.length}</dd></div><div><dt>已有 Mermaid</dt><dd>{mermaidCount}</dd></div><div><dt>待审核</dt><dd>{pendingCount}</dd></div><div><dt>已通过</dt><dd>{approvedCount}</dd></div><div><dt>未通过</dt><dd>{rejectedCount}</dd></div></dl></section>
       <section className="visual-actions" aria-label="扫描操作">
-        <div><h2>扫描视觉需求</h2><p>只为能明显帮助理解的知识点提出建议。批量任务先选择专题，已扫描的专题默认不选。</p></div>
+        <div><h2>扫描视觉需求</h2><p>每次扫描每专题最多 3 条建议，每章最多 1 条。优先用 SVG 解释难点，手绘图最多 1 张。</p></div>
         <ModelGroupPicker groups={modelGroups} selectedId={selectedModelGroupId} status={modelGroupsStatus} description="扫描视觉需求使用所选模型配置（与 AI 生成中心共用分组）" disabled={!!busy} onSelect={selectModelGroup} onSave={draft => saveModelGroupByKind("chat", draft)} />
-        <div className="visual-action-buttons"><button disabled={!!busy || !canScan} onClick={() => void scan("topic")}>扫描当前专题</button><button disabled={!!busy || !!batches.library || !scanHistoryReady || !canScan} onClick={() => openScanPicker("library")}>选择专题批量扫描</button><button disabled={!!busy || !!batches.mermaid || !scanHistoryReady || !canScan} onClick={() => openScanPicker("mermaid")}>选择专题优化 Mermaid</button>{(busy === "library" || busy === "mermaid") && <button className="visual-stop" disabled={stopping} onClick={() => void stopScan()}>{stopping ? "正在停止…" : "停止扫描"}</button>}</div>
+        <div className="visual-action-buttons"><button disabled={!!busy || !canScan} onClick={() => void scan("topic")}>扫描当前专题</button><button disabled={!!busy || !!batches.library || !scanHistoryReady || !canScan} onClick={() => openScanPicker("library")}>选择专题批量扫描</button><button disabled={!!busy || !!batches.mermaid || !scanHistoryReady || !canScan} onClick={() => openScanPicker("mermaid")}>评估旧图并转为 SVG</button>{(busy === "library" || busy === "mermaid") && <button className="visual-stop" disabled={stopping} onClick={() => void stopScan()}>{stopping ? "正在停止…" : "停止扫描"}</button>}</div>
         {batchModes.map(mode => {
           const batch = batches[mode];
           if (!batch || busy === mode) return null;
           return <div className="visual-scan-picker" key={mode} style={{ overflowWrap: "anywhere" }}>
-            <h3>{mode === "library" ? "批量扫描" : "Mermaid 扫描"} · 已完成 {completedCount(batch)} / {batch.total}</h3>
+            <h3>{mode === "library" ? "批量扫描" : "旧图转 SVG"} · 已完成 {completedCount(batch)} / {batch.total}</h3>
             <p>进度已保存在本浏览器。使用当前模型分组继续，已完成的专题会跳过。</p>
             {!!batch.failures.length && <details><summary>{batch.failures.length} 个专题失败，查看原因</summary>
               {batch.failures.map(item => <p key={item.id}>{topics.find(t => t.id === item.id)?.title || item.id} · {item.reason}</p>)}
@@ -623,7 +628,7 @@ export function VisualCenter() {
         })}
         {pickerMode && <div className="visual-scan-picker">
           <div className="visual-picker-heading">
-            <h3>{pickerMode === "library" ? "选择要扫描的专题" : "选择要优化 Mermaid 的专题"}</h3>
+            <h3>{pickerMode === "library" ? "选择要扫描的专题" : "选择要将正文 Mermaid 转为 SVG 的专题"}</h3>
             <span>已选 {selectedTopicIds.size} / {topics.length}</span>
           </div>
           <p>全选本页会包含已扫描或已有图示的专题。翻页和搜索会保留已选项。</p>
@@ -676,15 +681,16 @@ export function VisualCenter() {
           {busy === "approve-topic" ? "审批中…" : `一键通过本专题（${approvals.length}）`}
         </button>}
       </div>
-      {reviewTab === "pending" && pendingCount > 0 && <p className="visual-approval-hint">通过本专题所有分页中可审核的流程图和表格，含当前修改。图片生成成功后自动通过。</p>}
+      {reviewTab === "pending" && pendingCount > 0 && <p className="visual-approval-hint">通过本专题所有分页中可审核的SVG、已有流程图和表格，含当前修改。图片生成成功后自动通过。</p>}
       <div className="visual-review-tabs" role="tablist" aria-label="视觉建议审核状态">{(["pending", "approved", "rejected"] as const).map(status => <button key={status} type="button" role="tab" id={`visual-tab-${status}`} aria-controls="visual-review-panel" aria-selected={reviewTab === status} className={reviewTab === status ? "active" : ""} onClick={() => { setReviewTab(status); setReviewPage(0); setReviewNotice(""); }}>{status === "pending" ? "待审核" : status === "approved" ? "已通过" : "未通过"}<span>{status === "pending" ? pendingCount : status === "approved" ? approvedCount : rejectedCount}</span></button>)}</div>{reviewNotice && <p className="visual-review-notice" role="status">{reviewNotice}</p>}<div id="visual-review-panel" role="tabpanel" aria-labelledby={`visual-tab-${reviewTab}`}>{loading ? <p>正在读取建议…</p> : shownVisuals.length ? pagedVisuals.map(visual => {
         const point = points.find(item => item.id === visual.knowledge_point_id);
         const src = visual.storage_path ? diagramPath(visual.storage_path) ?? db?.storage.from("knowledge-visuals").getPublicUrl(visual.storage_path).data.publicUrl : null;
-        return <article className="visual-row" key={visual.id}><div className="visual-row-head"><span className={`visual-kind kind-${visual.visual_type}`}>{visual.visual_type === "image" ? "手绘图片" : visual.visual_type === "mermaid" ? "流程图" : visual.visual_type === "table" ? "对比表" : visual.visual_type.toUpperCase()}</span><span className="visual-status">{visual.generation_status === "running" ? "图片生成中" : visual.generation_status === "failed" ? "生成失败" : visual.status === "approved" ? "已通过" : visual.status === "rejected" ? "未通过" : "待审核"}</span>{visual.priority_score !== null && <span className="visual-score">视觉收益 {visual.priority_score.toFixed(1)} / 5</span>}</div><h3>{visual.title}</h3><p className="visual-point-name">{point?.title || `原知识点「${visual.point_title}」已替换，请重新关联`}{visual.replaces_mermaid ? " · 替换原 Mermaid" : ""}</p>{!point && <select aria-label={`为${visual.title}重新关联知识点`} defaultValue="" onChange={event => void reattach(visual, event.target.value)} disabled={!!busy}><option value="">选择新的知识点</option>{points.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}{visual.rationale && <p className="visual-rationale">{visual.rationale}</p>}
+        return <article className="visual-row" key={visual.id}><div className="visual-row-head"><span className={`visual-kind kind-${visual.visual_type}`}>{visual.visual_type === "image" ? "手绘图片" : visual.visual_type === "svg" ? "SVG 图解" : visual.visual_type === "mermaid" ? "流程图" : visual.visual_type === "table" ? "对比表" : visual.visual_type.toUpperCase()}</span><span className="visual-status">{visual.generation_status === "running" ? "图片生成中" : visual.generation_status === "failed" ? "生成失败" : visual.status === "approved" ? "已通过" : visual.status === "rejected" ? "未通过" : "待审核"}</span>{visual.priority_score !== null && <span className="visual-score">视觉收益 {visual.priority_score.toFixed(1)} / 5</span>}</div><h3>{visual.title}</h3><p className="visual-point-name">{point?.title || `原知识点「${visual.point_title}」已替换，请重新关联`}{visual.replaces_mermaid ? " · 替换原 Mermaid" : ""}</p>{!point && <select aria-label={`为${visual.title}重新关联知识点`} defaultValue="" onChange={event => void reattach(visual, event.target.value)} disabled={!!busy}><option value="">选择新的知识点</option>{points.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}{visual.rationale && <p className="visual-rationale">{visual.rationale}</p>}
           {src && <div className="visual-preview"><Image src={src} alt={visual.caption || visual.title} width={1536} height={1024} unoptimized /></div>}
+          {visual.visual_type === "svg" && <SvgDiagram source={drafts[visual.id] ?? visual.source_content} title={visual.title} />}
           {visual.visual_type === "mermaid" && <MermaidDiagram source={drafts[visual.id] ?? visual.source_content} />}
           {visual.visual_type === "table" && <MarkdownContent content={drafts[visual.id] ?? visual.source_content} />}
-          {visual.status === "pending" && <><label className="visual-prompt-label" htmlFor={`visual-source-${visual.id}`}>{visual.visual_type === "image" ? "图片描述" : visual.visual_type === "mermaid" ? "Mermaid 源码" : "Markdown 表格"}</label><textarea id={`visual-source-${visual.id}`} value={drafts[visual.id] ?? visual.source_content} onChange={event => setDrafts(current => ({ ...current, [visual.id]: event.target.value }))} disabled={busy === "approve-topic" || visual.generation_status === "running"} rows={visual.visual_type === "image" ? 3 : 5} />{visual.generation_error && <p className="visual-error-inline">{visual.generation_error}</p>}<div className="visual-row-actions">{visual.visual_type === "image" && <button disabled={!!busy || !canGenerateImage || visual.generation_status === "running"} onClick={() => void generate(visual)}>{visual.generation_status === "running" ? "生成中…" : busy === visual.id ? "提交中…" : src ? "重新生成" : "生成图片"}</button>}{visual.visual_type !== "image" && <button disabled={!!busy} onClick={() => void save(visual, "approve")}>审核通过</button>}<button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "save")}>保存修改</button><button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "reject")}>标记未通过</button></div></>}
+          {visual.status === "pending" && <><label className="visual-prompt-label" htmlFor={`visual-source-${visual.id}`}>{visual.visual_type === "image" ? "图片描述" : visual.visual_type === "svg" ? "SVG 源码" : visual.visual_type === "mermaid" ? "Mermaid 源码" : "Markdown 表格"}</label><textarea id={`visual-source-${visual.id}`} value={drafts[visual.id] ?? visual.source_content} onChange={event => setDrafts(current => ({ ...current, [visual.id]: event.target.value }))} disabled={busy === "approve-topic" || visual.generation_status === "running"} rows={visual.visual_type === "image" ? 3 : 5} />{visual.generation_error && <p className="visual-error-inline">{visual.generation_error}</p>}<div className="visual-row-actions">{visual.visual_type === "image" && <button disabled={!!busy || !canGenerateImage || visual.generation_status === "running"} onClick={() => void generate(visual)}>{visual.generation_status === "running" ? "生成中…" : busy === visual.id ? "提交中…" : src ? "重新生成" : "生成图片"}</button>}{visual.visual_type !== "image" && <button disabled={!!busy} onClick={() => void save(visual, "approve")}>审核通过</button>}<button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "save")}>保存修改</button><button disabled={!!busy || visual.generation_status === "running"} onClick={() => void save(visual, "reject")}>标记未通过</button></div></>}
           {visual.status === "approved" && <div className="visual-row-actions"><button disabled={!!busy} onClick={() => void save(visual, "restore")}>撤回到待审核</button><button disabled={!!busy} onClick={() => void remove(visual)}>删除图示</button></div>}
           {visual.status === "rejected" && <div className="visual-row-actions"><button disabled={!!busy} onClick={() => void save(visual, "restore")}>恢复到待审核</button><button disabled={!!busy} onClick={() => void remove(visual)}>删除建议</button></div>}
         </article>;

@@ -65,3 +65,7 @@
   .visual-batch-nav div{width:100%;justify-content:space-between;gap:3px}
   .visual-batch-nav button,.visual-batch-nav select{padding:8px 4px;font-size:11px}
 }
+.visual-kind.kind-svg{background:#eaf1ff;color:#225bb8}
+.visual-svg{max-width:820px;margin:14px auto;padding:clamp(4px,1.4vw,16px);border:1px solid #dfe7f3;border-radius:12px;background:#fff}
+.visual-svg .point-visual-image img{max-height:65vh;object-fit:contain}
+.visual-row:has(.visual-svg) textarea{font:13px/1.6 ui-monospace,Consolas,monospace;tab-size:2}

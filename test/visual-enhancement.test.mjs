@@ -1,7 +1,7 @@
-import { compactMermaid, diagramGuidance } from "../lib/diagram-guidance.ts";
+import { visualSvg } from "../lib/visual-svg.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, selectVisualSuggestions, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
 
 test("topic approval spans pages and uses current edits without approving unrelated or unavailable visuals", () => {
   const base = { topic_id: "a", knowledge_point_id: "p", status: "pending", visual_type: "mermaid", generation_status: "idle", source_content: "original" };
@@ -16,30 +16,25 @@ test("topic approval spans pages and uses current edits without approving unrela
   assert.equal(items.find(item => item.id === "11").source, "edited");
 });
 
-test("visual suggestions keep a single short decision or interaction", () => {
-  const example = diagramGuidance.slice(diagramGuidance.lastIndexOf("flowchart TD"));
-  assert.equal(compactMermaid(example), example);
-  const sequence = "sequenceDiagram\nparticipant A as 客户端\nparticipant B as 服务端\nA->>B: 请求\nB-->>A: 结果";
-  assert.equal(compactMermaid(sequence), sequence);
-  assert.equal(compactMermaid("flowchart TD\nA[读取] --> B{命中？}\nB -->|是| C[返回]"),
-    'flowchart TD\nA["读取"] --> B{"命中？"}\nB -->|是| C["返回"]');
-});
+const svg = '<svg viewBox="0 0 640 320"><defs><marker id="tip"><path d="M0 0L4 2L0 4Z"/></marker></defs><line x2="80" marker-end="url(#tip)"/><text>输入 &amp; 输出</text></svg>';
 
-test("reject cluttered generated diagrams without truncating or discarding other visuals", () => {
-  const dense = [
-    "flowchart TD\nA --> B\nB --> C\nC --> D\nD --> E\nE --> F\nF --> G",
-    "flowchart TD\nA --> B\nA --> C\nB --> D\nB --> E",
-    "flowchart TD\nA --> B\nB --> C\nC --> B",
-    "flowchart TD\nA --> B\nC --> D",
-    "flowchart TD\nA --> B\nB --> C\nstyle C fill:red",
-    "sequenceDiagram\nA->>B: 请求\nB->>C: 读取\nC->>D: 查询",
-    "sequenceDiagram\n" + "A->>B: 重复消息\n".repeat(6),
-  ];
-  const item = { point_id: "p", title: "查询", complexity: 4, relationships: 4, benefit: 5 };
-  const suggestions = dense.map(prompt => ({ ...item, visual_type: "mermaid", prompt }));
-  suggestions.push({ ...item, visual_type: "image", prompt: "用空间布局说明缓存位置" });
+test("SVG normalization preserves local markers and refuses unsafe or incomplete diagrams", () => {
+  const normalized = visualSvg(svg);
+  assert.match(normalized, /xmlns="http:\/\/www.w3.org\/2000\/svg"/);
+  assert.equal(visualSvg(normalized), normalized);
+  for (const bad of ['<script/>', '<image href="https://example.org"/>', '<text onclick="alert(1)"/>',
+    '<foreignObject/>', '<path fill="url(https://example.org)"/>', '<g>', '<path marker-end="url(#missing)"/>']) {
+    assert.equal(visualSvg(svg.replace("</svg>", bad + "</svg>")), null, bad);
+  }
+  assert.equal(visualSvg(svg.replace("640", "0")), null);
+  const base = { point_id: "p", title: "关系", complexity: 5, relationships: 4, benefit: 5 };
+  const suggestions = [{ ...base, visual_type: "mermaid", prompt: "flowchart TD\nA-->B" },
+    { ...base, visual_type: "table", prompt: "```mermaid\nflowchart TD\nA-->|yes|B\n```" },
+    { ...base, visual_type: "svg", prompt: svg }, { ...base, visual_type: "svg", prompt: "<svg/>" }];
   const rows = normalizeVisualSuggestions({ suggestions }, new Set(["p"]));
-  assert.deepEqual(rows.map(row => row.visual_type), ["image"]);
+  assert.deepEqual(rows.map(row => row.prompt), [normalized]);
+  const pending = { topic_id: "t", knowledge_point_id: "p", status: "pending", visual_type: "svg", source_content: svg };
+  assert.deepEqual(topicApprovals("t", [{ ...pending, id: "1" }, { ...pending, id: "2" }], new Set(["p"]), { 2: "<svg/>" }).map(row => row.id), ["1"]);
 });
 
 test("batch visual scans skip completed topics unless explicitly selected for rescan", () => {
@@ -50,15 +45,16 @@ test("batch visual scans skip completed topics unless explicitly selected for re
   assert.equal(shouldSkipVisualScan("library", false, false), false);
 });
 
-test("a simple data transformation can justify an image without relaxing other suggestions", () => {
+test("rank suggestions by benefit, cap hand-drawn images and only convert old diagrams to SVG", () => {
   const item = { visual_type: "image", complexity: 2, relationships: 4, benefit: 4 };
-  assert.equal(isWorthVisualizing(item), true);
-  assert.equal(isWorthVisualizing(item, true), false);
-  assert.equal(isWorthVisualizing({ ...item, benefit: 3 }), false);
-  assert.equal(isWorthVisualizing({ ...item, relationships: 3 }), false);
-  for (const visual_type of ["mermaid", "table"]) {
-    assert.equal(isWorthVisualizing({ ...item, visual_type }), false);
-  }
+  assert.equal(isWorthVisualizing(item), false);
+  assert.equal(isWorthVisualizing({ ...item, complexity: 5 }), false);
+  const candidates = ["image", "image", "svg", "table", "svg"].map((visual_type, i) => ({
+    visual_type, point_id: String(i), title: String(i), complexity: 5, relationships: i === 1 ? 5 : 4, benefit: 5,
+  }));
+  assert.deepEqual(selectVisualSuggestions(candidates, false).map(row => row.title), ["1", "2", "3"]);
+  assert.deepEqual(selectVisualSuggestions(candidates, true).map(row => row.title), ["2", "4"]);
+  assert.deepEqual(selectVisualSuggestions([item], false), []);
 });
 
 test("visual priority favors diagrams that clarify complex relationships", () => {
