@@ -45,3 +45,28 @@ export function completedCount(batch: ScanBatch) {
 export function scanHistoryMode(mode: ScanBatch["mode"] | "topic" | null | undefined) {
   return mode === "mermaid" || mode === "structure" ? mode : "general";
 }
+
+export function batchKey(user: string, mode: ScanBatch["mode"], jobId?: string) {
+  const prefix = `im:visual-scan:v1:${user}:${mode}`;
+  return jobId ? `${prefix}:${jobId}` : prefix;
+}
+
+export function savedBatches(storage: Storage | null, user: string, modes: readonly ScanBatch["mode"][]) {
+  const batches = new Map<string, ScanBatch>();
+  if (!storage) return [];
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key) continue;
+      for (const mode of modes) {
+        const legacy = batchKey(user, mode);
+        if (key !== legacy && !key.startsWith(legacy + ":")) continue;
+        const batch = readBatch(storage.getItem(key), mode);
+        if (batch && (key === batchKey(user, mode, batch.jobId) || (key === legacy && !batches.has(batch.jobId)))) {
+          batches.set(batch.jobId, batch);
+        }
+      }
+    }
+  } catch { /* Browser storage may be unavailable. */ }
+  return [...batches.values()];
+}

@@ -6,9 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { getBrowserClient } from "@/lib/supabase";
-import { advanceBatch, completedCount, readBatch, retryFailures, scanHistoryMode, type ScanBatch } from "@/lib/visual-scan-batch";
+import { advanceBatch, batchKey, completedCount, readBatch, savedBatches, retryFailures, scanHistoryMode, type ScanBatch } from "@/lib/visual-scan-batch";
 import { retryScanStore, scanStoreError } from "@/lib/visual-scan-store";
-import { localStorageSafe } from "@/lib/browser-storage";
+import { getBrowserStorage, localStorageSafe } from "@/lib/browser-storage";
 import type { AiModelGroup } from "@/lib/ai-model-groups";
 import type { KnowledgePoint, Topic } from "@/lib/types";
 import type { Visual } from "@/lib/visual-enhancement";
@@ -26,7 +26,6 @@ type BatchMode = ScanBatch["mode"];
 type ScanRecord = { topic_id: string; scan_mode: ReturnType<typeof scanHistoryMode>; scanned_at: string; suggestion_count: number };
 type ReviewTab = Visual["status"];
 const db = getBrowserClient();
-const batchKey = (user: string, mode: BatchMode) => `im:visual-scan:v1:${user}:${mode}`;
 const batchModes = ["library", "mermaid", "structure"] as const;
 const batchLabels = {
   library: "批量扫描",
@@ -37,7 +36,7 @@ class ScanPaused extends Error {}
 
 export function VisualCenter() {
   const [access, setAccess] = useState<"loading" | "admin" | "denied">("loading");
-  const [batches, setBatches] = useState<Partial<Record<BatchMode, ScanBatch | null>>>({});
+  const [batches, setBatches] = useState<ScanBatch[]>([]);
   const [currentUserId, setCurrentUserId] = useState("");
   const [modelGroups, setModelGroups] = useState<AiModelGroup[]>([]);
   const [modelGroupsStatus, setModelGroupsStatus] = useState<"loading" | "loaded" | "error">("loading");
@@ -47,7 +46,8 @@ export function VisualCenter() {
   const [selectedImageModelGroupId, setSelectedImageModelGroupId] = useState("");
   const [topics, setTopics] = useState<Pick<Topic, "id" | "title" | "created_at">[]>([]);
   const [topicId, setTopicId] = useState("");
-  const [points, setPoints] = useState<Pick<KnowledgePoint, "id" | "title" | "content_md">[]>([]);
+  const [points, setPoints] = useState<Pick<KnowledgePoint, "id" | "title">[]>([]);
+  const [mermaidCount, setMermaidCount] = useState(0);
   const [visuals, setVisuals] = useState<Visual[]>([]);
   const [reviewTab, setReviewTab] = useState<ReviewTab>("pending");
   const [reviewPage, setReviewPage] = useState(0);
@@ -77,13 +77,27 @@ export function VisualCenter() {
   const loadTopics = useCallback(async () => {
     if (!db) return;
     const all: Pick<Topic, "id" | "title" | "created_at">[] = [];
-    for (let start = 0; ; start += 500) {
-      const { data, error: loadError } = await db.from("topics").select("id,title,created_at").eq("status", "published").order("created_at", { ascending: false }).range(start, start + 499);
+    const records: ScanRecord[] = [];
+    const visualTopicIds = new Set<string>();
+    // Embed only counts and scan metadata, so pagination scales with topics, not visuals.
+    const pageSize = 1000;
+    for (let start = 0; ; start += pageSize) {
+      const { data, error: loadError } = await db.from("topics")
+        .select("id,title,created_at,knowledge_point_visuals(count),visual_topic_scans(scan_mode,scanned_at,suggestion_count)")
+        .eq("status", "published").order("created_at", { ascending: false }).order("id")
+        .range(start, start + pageSize - 1);
       if (loadError) throw loadError;
-      all.push(...(data as Pick<Topic, "id" | "title" | "created_at">[] || []));
-      if (!data || data.length < 500) break;
+      for (const row of data || []) {
+        all.push({ id: row.id, title: row.title, created_at: row.created_at });
+        if (row.knowledge_point_visuals[0]?.count > 0) visualTopicIds.add(row.id);
+        for (const scan of row.visual_topic_scans) records.push({ ...scan, topic_id: row.id });
+      }
+      if (!data || data.length < pageSize) break;
     }
     setTopics(all);
+    setScanRecords(records);
+    setTopicsWithVisuals(visualTopicIds);
+    setScanHistoryReady(true);
     const requested = new URLSearchParams(window.location.search).get("topic");
     setTopicId(current => current || (requested && all.some(topic => topic.id === requested) ? requested : all[0]?.id || ""));
   }, []);
@@ -103,41 +117,27 @@ export function VisualCenter() {
     setJobs(rows);
   }, []);
 
-  const loadScanHistory = useCallback(async () => {
-    if (!db) return;
-    const records: ScanRecord[] = [];
-    const visualTopicIds = new Set<string>();
-    for (let start = 0; ; start += 500) {
-      const { data, error: loadError } = await db.from("visual_topic_scans").select("topic_id,scan_mode,scanned_at,suggestion_count").order("topic_id").order("scan_mode").range(start, start + 499);
-      if (loadError) throw loadError;
-      records.push(...(data || []) as ScanRecord[]);
-      if (!data || data.length < 500) break;
-    }
-    for (let start = 0; ; start += 500) {
-      const { data, error: loadError } = await db.from("knowledge_point_visuals").select("id,topic_id").order("id").range(start, start + 499);
-      if (loadError) throw loadError;
-      for (const visual of data || []) visualTopicIds.add(visual.topic_id);
-      if (!data || data.length < 500) break;
-    }
-    setScanRecords(records);
-    setTopicsWithVisuals(visualTopicIds);
-    setScanHistoryReady(true);
-  }, []);
-
   const loadTopic = useCallback(async (id: string) => {
-    if (!db || !id) { setPoints([]); setVisuals([]); return; }
+    if (!db || !id) { setPoints([]); setVisuals([]); setMermaidCount(0); return; }
     setLoading(true);
     try {
-      const { data: pointRows, error: pointError } = await db.from("knowledge_points").select("id,title,content_md").eq("topic_id", id).not("parent_id", "is", null).order("sort_order");
+      // Separate aliases keep the Mermaid prefilter independent of the full point list.
+      const { data, error: loadError } = await db.from("topics")
+        .select("points:knowledge_points(id,title),mermaid:knowledge_points(content_md),knowledge_point_visuals(*)")
+        .eq("id", id)
+        .not("points.parent_id", "is", null)
+        .not("mermaid.parent_id", "is", null)
+        .ilike("mermaid.content_md", "%```mermaid%")
+        .order("sort_order", { referencedTable: "points" })
+        .order("sort_order", { referencedTable: "knowledge_point_visuals" })
+        .single();
       if (currentTopicRef.current !== id) return;
-      if (pointError) throw pointError;
-      const loadedPoints = pointRows || [];
+      if (loadError) throw loadError;
+      const loadedPoints = data.points;
+      setMermaidCount(data.mermaid.filter(row => extractMermaid(row.content_md || "").length).length);
       setPoints(loadedPoints);
       setManualPointId(current => loadedPoints.some(point => point.id === current) ? current : loadedPoints[0]?.id || "");
-      const { data: visualRows, error: visualError } = await db.from("knowledge_point_visuals").select("*").eq("topic_id", id).order("sort_order");
-      if (currentTopicRef.current !== id) return;
-      if (visualError) throw visualError;
-      const next = (visualRows || []) as Visual[];
+      const next = data.knowledge_point_visuals as Visual[];
       setVisuals(next);
       setDrafts(Object.fromEntries(next.map(visual => [visual.id, visual.source_content])));
     } catch (caught) { if (currentTopicRef.current === id) setError(caught instanceof Error ? caught.message : "读取专题失败"); }
@@ -207,15 +207,15 @@ export function VisualCenter() {
       if (profile?.is_admin) {
         const user = auth.user.id;
         setCurrentUserId(user);
-        setBatches(Object.fromEntries(batchModes.map(mode => [mode, readBatch(localStorageSafe.getItem(batchKey(user, mode)), mode)])));
+        setBatches(savedBatches(getBrowserStorage(), user, batchModes));
         await Promise.all([
-          Promise.all([loadTopics(), loadJobs(), loadScanHistory()]).catch(caught => setError(caught instanceof Error ? caught.message : "加载失败")),
+          Promise.all([loadTopics(), loadJobs()]).catch(caught => setError(caught instanceof Error ? caught.message : "加载失败")),
           loadModelGroups(auth.user.id),
         ]);
       }
     })();
     return () => { active = false; };
-  }, [loadTopics, loadJobs, loadScanHistory, loadModelGroups]);
+  }, [loadTopics, loadJobs, loadModelGroups]);
 
   useEffect(() => { queueMicrotask(() => { void loadTopic(topicId); }); }, [topicId, loadTopic]);
 
@@ -245,6 +245,7 @@ export function VisualCenter() {
     setTopicId(id);
     setReviewPage(0);
     setPoints([]);
+    setMermaidCount(0);
     setVisuals([]);
     setManualPrompt("");
     setProgress("");
@@ -252,7 +253,8 @@ export function VisualCenter() {
     setError("");
   }
   const occupied = useMemo(() => new Set(visuals.map(visual => visual.knowledge_point_id)), [visuals]);
-  const mermaidCount = useMemo(() => points.filter(point => extractMermaid(point.content_md || "").length).length, [points]);
+  const structureCount = useMemo(() => visuals.filter(isTopicOverview).length, [visuals]);
+  const imageCount = useMemo(() => visuals.filter(visual => visual.visual_type === "image" && visual.storage_path).length, [visuals]);
   const approvedCount = useMemo(() => visuals.filter(visual => visual.status === "approved").length, [visuals]);
   const pendingCount = useMemo(() => visuals.filter(visual => visual.status === "pending").length, [visuals]);
   const approvals = useMemo(() => topicApprovals(topicId, visuals, new Set(points.map(point => point.id)), drafts), [topicId, visuals, points, drafts]);
@@ -328,47 +330,36 @@ export function VisualCenter() {
     return result;
   }
 
-  function saveBatch(mode: BatchMode, batch: ScanBatch | null) {
-    const key = batchKey(currentUserId, mode);
-    const value = batch && JSON.stringify(batch);
+  function saveBatch(batch: ScanBatch, finished = false) {
+    const key = batchKey(currentUserId, batch.mode, batch.jobId);
+    const value = finished ? null : JSON.stringify(batch);
     if (value) localStorageSafe.setItem(key, value);
     else localStorageSafe.removeItem(key);
     if (localStorageSafe.getItem(key) !== value) throw new Error("无法保存断点，请检查浏览器存储空间和权限");
-    setBatches(prev => ({ ...prev, [mode]: batch }));
-  }
-
-  async function withBatchLock(mode: BatchMode, action: () => Promise<void>) {
-    if (!navigator.locks) return action();
-    await navigator.locks.request(batchKey(currentUserId, mode), { ifAvailable: true }, async lock => {
-      if (!lock) { setError("另一个页面正在扫描，请勿重复操作"); return; }
-      await action();
+    const legacy = batchKey(currentUserId, batch.mode);
+    if (readBatch(localStorageSafe.getItem(legacy), batch.mode)?.jobId === batch.jobId) {
+      localStorageSafe.removeItem(legacy);
+    }
+    setBatches(prev => {
+      const others = prev.filter(item => item.jobId !== batch.jobId);
+      return finished ? others : [...others, batch];
     });
   }
 
   async function discardBatch(batch: ScanBatch) {
     if (!db || !window.confirm("放弃本批次的续扫进度？已生成的建议会保留。")) return;
-    const client = db;
-    await withBatchLock(batch.mode, async () => {
-      setBusy("discard");
-      try {
-        const key = batchKey(currentUserId, batch.mode);
-        if (localStorageSafe.getItem(key) !== JSON.stringify(batch)) throw new Error("进度已变化，请刷新页面");
-        const { error } = await client.from("visual_enhancement_jobs").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", batch.jobId).eq("status", "running");
-        if (error) throw new Error(error.message);
-        saveBatch(batch.mode, null);
-        setProgress("");
-        await loadJobs();
-      } catch (caught) { setError(caught instanceof Error ? caught.message : "放弃进度失败"); }
-      finally { setBusy(""); }
-    });
+    setBusy("discard");
+    try {
+      const { error } = await db.from("visual_enhancement_jobs").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", batch.jobId).eq("status", "running");
+      if (error) throw new Error(error.message);
+      saveBatch(batch, true);
+      setProgress("");
+      await loadJobs();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "放弃进度失败"); }
+    finally { setBusy(""); }
   }
 
   async function scan(mode: ScanMode, selectedIds?: string[], resume?: ScanBatch) {
-    if (mode === "topic") return runScan(mode);
-    await withBatchLock(mode, () => runScan(mode, selectedIds, resume));
-  }
-
-  async function runScan(mode: ScanMode, selectedIds?: string[], resume?: ScanBatch) {
     if (!db || !topicId || busy) return;
     if (!canScan) { setError("请先选择或新增模型分组"); return; }
     if (mode !== "topic" && !resume && !selectedIds?.length) { setError("请至少选择一个专题"); return; }
@@ -386,12 +377,6 @@ export function VisualCenter() {
       } else {
         const { data: auth } = await db.auth.getUser();
         if (!auth.user || auth.user.id !== currentUserId) throw new Error("请先重新登录");
-        const raw = localStorageSafe.getItem(batchKey(currentUserId, mode));
-        const stored = readBatch(raw, mode);
-        if (JSON.stringify(stored) !== JSON.stringify(resume ?? null)) {
-          setBatches(prev => ({ ...prev, [mode]: stored }));
-          throw new Error("扫描进度已变化，请按最新进度操作");
-        }
         const jobsTable = db.from("visual_enhancement_jobs");
         const query = resume
           ? jobsTable.update({ status: "running", error_message: null, updated_at: new Date().toISOString() })
@@ -404,7 +389,7 @@ export function VisualCenter() {
         const history = new Map(scanRecords.filter(r => r.scan_mode === scanHistoryMode(mode)).map(r => [r.topic_id, r.scanned_at]));
         const queue = (selectedIds || []).map(id => ({ id, previousScan: history.get(id) ?? null }));
         let batch: ScanBatch = resume ? retryFailures(resume) : { mode, jobId: job.id, total: queue.length, phase: "scan", queue, failures: [] };
-        saveBatch(mode, batch);
+        saveBatch(batch);
         if (stopRequestedRef.current) await api("/api/visuals/cancel", { jobId });
         const structureNotes: string[] = [];
         while (batch.queue.length && !stopRequestedRef.current) {
@@ -425,7 +410,7 @@ export function VisualCenter() {
             reason = caught instanceof Error ? caught.message : "专题扫描失败";
           }
           batch = advanceBatch(batch, reason);
-          saveBatch(mode, batch);
+          saveBatch(batch);
         }
         if (stopRequestedRef.current) {
           setProgress(`扫描已停止，已完成 ${completedCount(batch)} / ${batch.total}，可继续扫描`);
@@ -436,21 +421,21 @@ export function VisualCenter() {
             status: failed ? "failed" : "completed", error_message: summary, scanned_topics: completedCount(batch), updated_at: new Date().toISOString(),
           }).eq("id", job.id).eq("status", "running"));
           if (finished.error) throw scanStoreError("更新批量扫描状态", finished);
-          if (!failed) saveBatch(mode, null);
+          if (!failed) saveBatch(batch, true);
           setProgress([`扫描完成 ${completedCount(batch)} / ${batch.total}${summary ? "，" + summary : ""}`, ...structureNotes].join("；"));
         }
       }
-      await Promise.all([loadTopic(topicId), loadJobs(), loadScanHistory()]);
+      await Promise.all([loadTopic(topicId), loadJobs(), loadTopics()]);
     } catch (caught) {
       setPickerMode(null);
       if (stopRequestedRef.current) {
         setProgress("已停止：已完成的建议保留，正在分析的专题不会继续入库");
-        await Promise.all([loadTopic(topicId), loadJobs(), loadScanHistory()]);
+        await Promise.all([loadTopic(topicId), loadJobs(), loadTopics()]);
       } else {
         setError(caught instanceof Error ? caught.message : "扫描失败");
         setProgress("");
         if (jobId) await db.from("visual_enhancement_jobs").update({ status: "failed", error_message: caught instanceof Error ? caught.message.slice(0, 500) : "扫描失败", updated_at: new Date().toISOString() }).eq("id", jobId).eq("status", "running");
-        await Promise.allSettled([refreshVisuals(topicId), loadJobs(), loadScanHistory()]);
+        await Promise.allSettled([refreshVisuals(topicId), loadJobs(), loadTopics()]);
       }
     } finally { scanJobRef.current = null; scanAbortRef.current = null; stopRequestedRef.current = false; setStopping(false); setBusy(""); }
   }
@@ -615,23 +600,34 @@ export function VisualCenter() {
     </div>
     {error && <div className="visual-error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
     {selected ? <>
-      <section className="visual-overview" aria-label="专题视觉概况"><div><h2>{selected.title}</h2><p>图示和知识正文分开保存，审核通过后才会出现在阅读页。</p></div><dl><div><dt>知识点</dt><dd>{points.length}</dd></div><div><dt>已有 Mermaid</dt><dd>{mermaidCount}</dd></div><div><dt>待审核</dt><dd>{pendingCount}</dd></div><div><dt>已通过</dt><dd>{approvedCount}</dd></div><div><dt>未通过</dt><dd>{rejectedCount}</dd></div></dl></section>
+      <section className="visual-overview" aria-label="专题视觉概况">
+        <div><h2>{selected.title}</h2><p>图示和知识正文分开保存，审核通过后才会出现在阅读页。</p></div>
+        <dl>
+          <div><dt>知识点</dt><dd>{points.length}</dd></div>
+          <div><dt>已有 Mermaid</dt><dd>{mermaidCount}</dd></div>
+          <div><dt title="专题总览 SVG，包含所有审核状态">结构图</dt><dd>{structureCount}</dd></div>
+          <div><dt title="已生成的图片，包含所有审核状态">图片</dt><dd>{imageCount}</dd></div>
+          <div><dt>待审核</dt><dd>{pendingCount}</dd></div>
+          <div><dt>已通过</dt><dd>{approvedCount}</dd></div>
+          <div><dt>未通过</dt><dd>{rejectedCount}</dd></div>
+        </dl>
+      </section>
       <section className="visual-actions" aria-label="扫描操作">
         <div><h2>扫描视觉需求</h2><p>先评估专题总览，再筛选章节难点。每次最多 {topicVisualLimit} 条建议，图示类型按内容需要选择。</p></div>
         <ModelGroupPicker groups={modelGroups} selectedId={selectedModelGroupId} status={modelGroupsStatus} description="扫描视觉需求使用所选模型配置（与 AI 生成中心共用分组）" disabled={!!busy} onSelect={selectModelGroup} onSave={draft => saveModelGroupByKind("chat", draft)} />
         <div className="visual-action-buttons">
           <button disabled={!!busy || !canScan} onClick={() => void scan("topic")}>扫描当前专题</button>
-          <button disabled={!!busy || !!batches.library || !scanHistoryReady || !canScan} onClick={() => openScanPicker("library")}>选择专题批量扫描</button>
-          <button disabled={!!busy || !!batches.mermaid || !scanHistoryReady || !canScan} onClick={() => openScanPicker("mermaid")}>评估 Mermaid 并转为 SVG</button>
-          <button disabled={!!busy || !!batches.structure || !scanHistoryReady || !canScan} onClick={() => openScanPicker("structure")}>评估生成结构图</button>
+          <button disabled={!!busy || !scanHistoryReady || !canScan} onClick={() => openScanPicker("library")}>选择专题批量扫描</button>
+          <button disabled={!!busy || !scanHistoryReady || !canScan} onClick={() => openScanPicker("mermaid")}>评估 Mermaid 并转为 SVG</button>
+          <button disabled={!!busy || !scanHistoryReady || !canScan} onClick={() => openScanPicker("structure")}>评估生成结构图</button>
           {batchModes.some(mode => mode === busy) && <button className="visual-stop" disabled={stopping} onClick={() => void stopScan()}>{stopping ? "正在停止…" : "停止扫描"}</button>}
         </div>
-        {batchModes.map(mode => {
-          const batch = batches[mode];
-          if (!batch || busy === mode) return null;
-          return <div className="visual-scan-picker" key={mode} style={{ overflowWrap: "anywhere" }}>
+        {batches.map(batch => {
+          const mode = batch.mode;
+          if (busy === mode) return null;
+          return <div className="visual-scan-picker" key={batch.jobId} style={{ overflowWrap: "anywhere" }}>
             <h3>{batchLabels[mode]} · 已完成 {completedCount(batch)} / {batch.total}</h3>
-            <p>进度已保存在本浏览器。使用当前模型分组继续，已完成的专题会跳过。</p>
+            <p>进度已保存在本浏览器。{batch.queue.length > 0 && `下一个专题：${topics.find(topic => topic.id === batch.queue[0].id)?.title || batch.queue[0].id}`}</p>
             {!!batch.failures.length && <details><summary>{batch.failures.length} 个专题失败，查看原因</summary>
               {batch.failures.map(item => <p key={item.id}>{topics.find(t => t.id === item.id)?.title || item.id} · {item.reason}</p>)}
             </details>}

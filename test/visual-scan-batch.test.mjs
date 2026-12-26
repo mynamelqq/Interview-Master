@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { advanceBatch, completedCount, readBatch, retryFailures, scanHistoryMode } from "../lib/visual-scan-batch.ts";
+import { batchKey, savedBatches, advanceBatch, completedCount, readBatch, retryFailures, scanHistoryMode } from "../lib/visual-scan-batch.ts";
 
 const batch = {
   jobId: "job", mode: "library", phase: "scan", total: 3, failures: [],
@@ -40,4 +40,24 @@ test("structure scans resume independently from general and Mermaid scans", () =
   assert.equal(readBatch(raw, "mermaid"), null);
   assert.deepEqual(["topic", "library", "mermaid", "structure"].map(scanHistoryMode),
     ["general", "general", "mermaid", "structure"]);
+});
+
+test("concurrent scans of the same mode keep separate checkpoints and read old progress", () => {
+  const entries = new Map([
+    [batchKey("u", "library"), JSON.stringify(batch)],
+    [batchKey("u", "library", "second"), JSON.stringify({ ...batch, jobId: "second" })],
+    [batchKey("other", "library", "third"), JSON.stringify({ ...batch, jobId: "third" })],
+  ]);
+  const storage = {
+    get length() { return entries.size; },
+    key: i => [...entries.keys()][i],
+    getItem: key => entries.get(key),
+  };
+  const read = () => savedBatches(storage, "u", ["library"]);
+  assert.deepEqual(read().map(job => job.jobId), ["job", "second"]);
+  entries.set(batchKey("u", "library", "job"), JSON.stringify(advanceBatch(batch)));
+  assert.equal(read().length, 2);
+  assert.equal(read()[0].queue.length, 2);
+  entries.delete(batchKey("u", "library", "second"));
+  assert.deepEqual(read().map(job => job.jobId), ["job"]);
 });
