@@ -18,12 +18,16 @@ async function analyze(topic: string, chapter: string, points: ScanPoint[], conv
     { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。严格返回 JSON。" },
     { role: "user", content: overview ? `
 专题标题：${JSON.stringify(topic)}
-仅按标题判断是否需要整体结构图。画最能解释标题的简化模型，只保留同一抽象层次的核心实体、持有关系和交互。优先展示对等主体与共享资源或自上而下的内部层级。不要以标题为根列知识分类，省略具体实现和规则。只需局部流程或清单的题目可以跳过。已有图完整覆盖相同结构才算重复。
+仅按标题判断是否需要整体图解。选最直观的空间布局表现主体之间的关系，保持同一抽象层次。已有图完整覆盖时才去重。
 已有图示：${JSON.stringify(diagramContext(covered))}
-无需生成返回 {"structures":[],"reason":"原因"}。否则按以下格式描述结构，由程序排版为 SVG：
-{"structures":[{"title":"图名","caption":"一句话说明读图结论或简化范围","rationale":"帮助理解的关系","rows":[[{"id":"a","label":"主体","detail":"可选短注","tone":"neutral"}],[{"id":"b","label":"组成部分","tone":"blue"}]],"links":[{"from":"a","to":"b","kind":"line"}]}]}
-按层级自然分行，同级并列。用简短标签和可选短注，同类同色。tone 可用 neutral、blue、green、orange。连线使用节点 id，避免交叉。归属用 line，单向用 arrow，双向用 both，label 和 reverseLabel 分别表示正反向动作，可省略。
-
+${diagramGuidance}
+无需生成返回 {"structures":[],"reason":"原因"}。否则返回：
+{"structures":[{"title":"图名","caption":"一句话读图结论","rationale":"帮助理解的关系","prompt":"完整 SVG"}]}
+构图由你选择。以下常见布局可直接在每条结果中用对应字段代替 prompt，由程序排版：
+时序："participants":["参与者甲","参与者乙"],"messages":[{"from":"参与者甲","to":"参与者乙","label":"消息"}]。
+连续分段："segments":[{"label":"名称","detail":"短注"}]，按顺序列出各段，图注说明不按比例。
+层级：rows 每行是含 id、label、可选 detail 和 tone 的节点数组，links 用 from、to、kind（line/arrow/both）。
+其他构图自由绘制 SVG。只突出一个核心关系，删去次要细节，不把文字清单塞进图中。
 ` : `
 专题：${topic}；章节：${chapter}。
 按内容需要自行判断是否配图及数量，整个专题最多保留 ${topicVisualLimit} 条。${context}

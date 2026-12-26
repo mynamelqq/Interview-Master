@@ -36,10 +36,90 @@ function text(x: number, y: number, value: string, size: number, color: string) 
   return `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" fill="${color}">${escapeText(value)}</text>`;
 }
 
-// The model supplies the graph. Only this renderer supplies coordinates and markup.
+function canvas(width: number, height: number, parts: string[]) {
+  const padding = Math.max(0, Math.ceil((width / 6 - height) / 2));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${-padding} ${width} ${height + 2 * padding}">\n${parts.join("\n")}\n</svg>`;
+}
+
+function sequenceSvg(participants: unknown[], messages: unknown[]) {
+  if (!messages.length || participants.length < 2 || new Set(participants).size !== participants.length) return null;
+  const width = Math.max(720, participants.length * 230);
+  const step = (width - 220) / (participants.length - 1);
+  const parts: string[] = [];
+  let first = 0;
+  for (const [i, name] of participants.entries()) {
+    if (typeof name !== "string" || !name.trim()) return null;
+    const lines = wrap(name, 190, 25);
+    lines.forEach((line, j) => parts.push(text(110 + i * step, 42 + j * 32, line, 25, "#17191c")));
+    first = Math.max(first, lines.length * 32 + 33);
+  }
+  let y = first;
+  for (const message of messages) {
+    if (!message || typeof message !== "object") return null;
+    const { from, to, label } = message as Record<string, unknown>;
+    const a = participants.indexOf(from);
+    const b = participants.indexOf(to);
+    if (a < 0 || b < 0 || a === b || typeof label !== "string") return null;
+    const x = 110 + a * step;
+    const end = 110 + b * step;
+    const color = a < b ? "#506682" : "#088553";
+    const direction = Math.sign(end - x);
+    y += 14;
+    for (const line of wrap(label, Math.abs(end - x) - 32, 22)) {
+      y += 29;
+      parts.push(text((x + end) / 2, y, line, 22, "#17191c"));
+    }
+    y += 19;
+    parts.push(`<path d="M${x} ${y} H${end} m${-15 * direction} -9 l${15 * direction} 9 l${-15 * direction} 9" fill="none" stroke="${color}" stroke-width="2.8" stroke-linejoin="round"/>`);
+    y += 30;
+  }
+  participants.forEach((_, i) => parts.unshift(`<path d="M${110 + i * step} ${first} V${y}" stroke="#b3bac4" stroke-width="2" stroke-dasharray="8 8"/>`));
+  return canvas(width, y + 18, parts);
+}
+
+function segmentsSvg(segments: unknown[]) {
+  const cell = Math.max(154, 672 / segments.length);
+  const width = 48 + cell * segments.length;
+  const parts: string[] = [];
+  const columns = [];
+  for (const segment of segments) {
+    if (!segment || typeof segment !== "object") return null;
+    const { label, detail } = segment as Record<string, unknown>;
+    if (typeof label !== "string" || !label.trim()) return null;
+    const title = wrap(label, cell - 20, 23);
+    const note = detail == null ? [] : wrap(String(detail), cell - 20, 20);
+    columns.push({ title, note, h: 30 * title.length + 27 * note.length });
+  }
+  const height = Math.max(96, ...columns.map(c => c.h + 38));
+  const colors = [palette.blue, palette.green, palette.orange, palette.neutral];
+  for (const [i, column] of columns.entries()) {
+    const [fill, stroke, ink] = colors[i % colors.length];
+    const x = 24 + cell * i;
+    parts.push(`<rect x="${x}" y="24" width="${cell}" height="${height}" stroke="${stroke}" stroke-width="2" fill="${fill}"/>`);
+    let y = 24 + (height - column.h) / 2 + 22;
+    for (const line of column.title) {
+      parts.push(text(x + cell / 2, y, line, 23, "#17191c"));
+      y += 30;
+    }
+    for (const line of column.note) {
+      parts.push(text(x + cell / 2, y, line, 20, ink));
+      y += 27;
+    }
+  }
+  return canvas(width, height + 48, parts);
+}
+
+// Structured alternatives for diagrams that benefit from automatic spacing.
 export function structureSvg(graph: unknown): string | null {
   if (!graph || typeof graph !== "object") return null;
-  const { rows: input, links: edges = [] } = graph as Record<string, unknown>;
+  const fields = graph as Record<string, unknown>;
+  const nested = Object.values(fields).find(value => value && typeof value === "object" &&
+    ("participants" in value || "segments" in value || "rows" in value));
+  const layout = (fields.rows || fields.participants || fields.segments ? fields : nested ?? fields) as Record<string, unknown>;
+  const { participants, messages, segments } = layout;
+  if (Array.isArray(participants) && Array.isArray(messages) && messages.length) return sequenceSvg(participants, messages);
+  if (Array.isArray(segments) && segments.length) return segmentsSvg(segments);
+  const { rows: input, links: edges = [] } = layout;
   if (!Array.isArray(input) || !input.length || !Array.isArray(edges)) return null;
   const links: { from: string; to: string; kind: string; label?: string; reverseLabel?: string }[] = [];
   for (const edge of edges) {

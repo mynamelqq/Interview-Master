@@ -252,7 +252,7 @@ export function normalizeStructures(data: unknown, anchor: string): VisualSugges
   const structures = (data as { structures?: unknown })?.structures;
   if (!Array.isArray(structures)) throw new Error("结构图评估缺少 structures 数组");
   const suggestions = structures.map(item => ({ ...item, point_id: anchor, visual_type: "svg",
-    prompt: structureSvg(item) ?? item?.prompt ?? item?.svg,
+    prompt: [item?.prompt, item?.svg].find(source => typeof source === "string" && visualSvg(source)) ?? structureSvg(item),
     complexity: 0, relationships: 0, benefit: 0 }));
   const rows = normalizeVisualSuggestions({ suggestions }, new Set([anchor]));
   if (structures.length && !rows.length) throw new Error("模型返回的结构图未通过 SVG 或格式校验，请重试");

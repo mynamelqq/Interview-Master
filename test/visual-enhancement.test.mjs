@@ -215,3 +215,64 @@ test("flat model output recovers levels and reciprocal arrows without another re
   assert.match(result.prompt, /接收/);
   assert.equal(result.prompt.match(/marker-end=/g).length, 2);
 });
+
+test("free composition takes precedence over rows and preserves positions and grouping", () => {
+  const prompt = "<?xml version='1.0'?><svg width='720px' height='420'><g transform='translate(20 30)'>" +
+    "<ellipse cx='140' cy='60' rx='90' ry='40'/><path d='M140 100 Q250 155 400 100'/></g></svg>";
+  const rows = [[{ id: "a", label: "fallback" }]];
+  const [free] = normalizeStructures({ structures: [{ title: "交互", rows, prompt }] }, "p");
+  assert.match(free.prompt, /viewBox="0 0 720 420"/);
+  assert.match(free.prompt, /translate\(20 30\)/);
+  assert.match(free.prompt, /M140 100 Q250 155 400 100/);
+  assert.doesNotMatch(free.prompt, /fallback/);
+  const [fallback] = normalizeStructures({ structures: [{ title: "关系", rows, prompt: "<svg><script/></svg>" }] }, "p");
+  assert.match(fallback.prompt, /fallback/);
+  assert.doesNotMatch(fallback.prompt, /script/);
+});
+
+test("sequence layout preserves message order and safely draws bidirectional exchanges", () => {
+  const [item] = normalizeStructures({ structures: [{ title: "时序", layout: {
+    participants: ["甲", "乙"], messages: [
+      { from: "甲", to: "乙", label: "A & B" },
+      { from: "乙", to: "甲", label: "确认" },
+    ],
+  } }] }, "p");
+  assert.match(item.prompt, /stroke-dasharray="8 8"/);
+  assert.match(item.prompt, /A &amp; B[\s\S]*H610[\s\S]*确认[\s\S]*H110/);
+  assert.doesNotMatch(item.prompt, /<rect/);
+});
+
+test("segment layout renders adjoining fields and escapes untrusted labels", () => {
+  const [item] = normalizeStructures({ structures: [{ title: "字段", segments: [
+    { label: "<甲>", detail: "起始" }, { label: "乙", detail: "结束" },
+  ] }] }, "p");
+  assert.match(item.prompt, /&lt;甲&gt;/);
+  assert.match(item.prompt, /<rect x="24" y="24" width="336"/);
+  assert.match(item.prompt, /<rect x="360" y="24" width="336"/);
+  assert.doesNotMatch(item.prompt, /marker-end/);
+});
+
+test("a narrow field wraps within its own bounds without interpreting text as SVG", () => {
+  const raw = '<svg viewBox="0 0 240 120"><rect x="60" y="10" width="80" height="100"/>' +
+    '<text x="100" y="80" font-size="20" text-anchor="middle">名称&lt;abc&gt;</text></svg>';
+  assert.match(visualSvg(raw, true), /<tspan/);
+  assert.doesNotMatch(visualSvg(raw, true), /<abc>/);
+  assert.doesNotMatch(visualSvg(raw), /<tspan/);
+});
+
+test("crowded connector captions separate and edge labels stay inside the canvas", () => {
+  const source = `<svg viewBox="0 0 720 400">
+    <rect x="24" y="24" width="672" height="100"/>
+    <rect x="24" y="210" width="672" height="100"/>
+    <path d="M120 124 V167 H360 V210" stroke="black"/>
+    <text x="260" y="158" font-size="20" text-anchor="middle">第一条说明</text>
+    <text x="260" y="158" font-size="20" text-anchor="middle">第二条说明</text>
+    <text x="610" y="174" font-size="20" text-anchor="start">需要换行的文字</text>
+  </svg>`;
+  const preview = visualSvg(source, true);
+  const positions = [...preview.matchAll(/<text x="([\d.]+)" y="([\d.]+)"/g)].map(match => match.slice(1).map(Number));
+  const [[x, y], [x2, y2]] = positions;
+  assert.ok(Math.abs(y2 - y) >= 24 || Math.abs(x2 - x) >= 100);
+  assert.equal(preview.match(/<tspan /g)?.length, 2);
+  assert.doesNotMatch(visualSvg(source), /tspan/);
+});
