@@ -1,7 +1,7 @@
 import { visualSvg } from "./visual-svg.ts";
 
-// Negative order reserves a position before the first chapter while retaining the point FK.
 export const topicVisualLimit = 5;
+// Negative order reserves a position before the first chapter while retaining the point FK.
 export const overviewOrder = -1;
 
 export function isTopicOverview(visual: { sort_order: number; visual_type: string }) {
@@ -64,13 +64,33 @@ export function isWorthVisualizing(suggestion: VisualSuggestion): boolean {
   return suggestion.benefit >= 4 && visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= 4;
 }
 
-export function selectVisualSuggestions(candidates: VisualSuggestion[], conversion: boolean): VisualSuggestion[] {
+function diagramKey(value = "") {
+  // Keep operators meaningful in technical names such as C++, ++i and i++.
+  return value.normalize("NFKC").toLowerCase().replace(/[\s，。！？、：；,:;!?“”‘’「」【】`]+/gu, "");
+}
+
+export function repeatsDiagram(item: VisualSuggestion, existing: ExistingDiagram[]) {
+  const title = diagramKey(item.title);
+  const caption = diagramKey(item.caption).replace(/^读图结论/, "");
+  return existing.some(other =>
+    (!!title && title === diagramKey(other.title)) ||
+    (caption.length >= 8 && caption === diagramKey(other.caption).replace(/^读图结论/, "")) ||
+    (!!item.prompt && item.prompt.trim() === other.source_content?.trim()));
+}
+
+export function asExistingDiagram(item: VisualSuggestion): ExistingDiagram {
+  return { title: item.title, caption: item.caption, visual_type: item.visual_type, source_content: item.prompt, status: "pending" };
+}
+
+export function selectVisualSuggestions(candidates: VisualSuggestion[], conversion: boolean, covered: ExistingDiagram[] = []): VisualSuggestion[] {
   const score = (item: VisualSuggestion) => visualPriority(item.complexity, item.relationships, item.benefit);
   const sorted = candidates.filter(item => isWorthVisualizing(item) && (!conversion || item.visual_type === "svg"))
     .sort((a, b) => score(b) - score(a));
   const selected: VisualSuggestion[] = [];
+  const seen = [...covered];
   for (const item of sorted) {
-    if (selected.some(other => other.title === item.title || other.prompt === item.prompt && !!item.prompt)) continue;
+    if (repeatsDiagram(item, seen)) continue;
+    seen.push(asExistingDiagram(item));
     selected.push(item);
     if (selected.length === topicVisualLimit) break;
   }
@@ -198,4 +218,37 @@ export function normalizeVisualSuggestions(data: unknown, pointIds: Set<string>)
       complexity: score[0], relationships: score[1], benefit: score[2],
     }];
   });
+}
+
+export type ExistingDiagram = Pick<Visual, "title" | "caption" | "visual_type" | "source_content" | "status">;
+
+export function diagramContext(diagrams: ExistingDiagram[]) {
+  const approved = diagrams.filter(diagram => diagram.status === "approved");
+  const budget = Math.floor(12000 / Math.max(1, approved.length));
+  return approved.map(({ title, caption, visual_type, source_content, status }) => ({
+    title, caption, type: visual_type, status,
+    ...(visual_type === "mermaid" ? { mermaid: source_content } :
+      visual_type === "image" ? { image_description: source_content.slice(0, budget) } : {}),
+  }));
+}
+
+export function overviewContext(points: { content_md: string | null }[]) {
+  const excerpts = points.map(point => (point.content_md || "")
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/^#{1,6}\s+.*$/gm, "")
+    .replace(/\s+/g, " ").trim()).filter(Boolean);
+  const limit = Math.min(320, Math.floor(6000 / Math.max(1, excerpts.length)));
+  return excerpts.map(text => text.slice(0, limit));
+}
+
+export function pointContext(content: string, limit: number) {
+  const mermaid = extractMermaid(content);
+  return { content: withoutMermaid(content).slice(0, limit), ...(mermaid.length ? { mermaid } : {}) };
+}
+
+export function normalizeStructures(data: unknown, anchor: string): VisualSuggestion[] {
+  const structures = (data as { structures?: unknown })?.structures;
+  if (!Array.isArray(structures)) throw new Error("结构图评估缺少 structures 数组");
+  const suggestions = structures.map(item => ({ ...item, point_id: anchor, visual_type: "svg" }));
+  return normalizeVisualSuggestions({ suggestions }, new Set([anchor]));
 }

@@ -1,7 +1,7 @@
 import { visualSvg } from "../lib/visual-svg.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isTopicOverview, overviewOrder, detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, selectVisualSuggestions, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { diagramContext, normalizeStructures, pointContext, isTopicOverview, overviewOrder, detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, selectVisualSuggestions, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
 
 test("topic approval spans pages and uses current edits without approving unrelated or unavailable visuals", () => {
   const base = { topic_id: "a", knowledge_point_id: "p", status: "pending", visual_type: "mermaid", generation_status: "idle", source_content: "original" };
@@ -142,4 +142,44 @@ test("topic overview is independent of ordinary visuals on its anchor point", ()
   assert.equal(isTopicOverview(row), true);
   assert.equal(isTopicOverview({ ...row, sort_order: 0 }), false);
   assert.equal(isTopicOverview({ ...row, visual_type: "image" }), false);
+});
+
+test("scan uses descriptions without image data and keeps Mermaid beyond the prose limit", () => {
+  const [image] = diagramContext([{ title: "流程", caption: "示意", visual_type: "image",
+    source_content: "客户端发送请求", storage_path: "private.png", status: "approved" }]);
+  assert.equal(image.image_description, "客户端发送请求");
+  assert.equal(image.caption, "示意");
+  assert.equal("storage_path" in image, false);
+  const content = "前文".repeat(100) + "\n```mermaid\nA-->B\n```";
+  assert.deepEqual(pointContext(content, 2), { content: "前文", mermaid: ["A-->B"] });
+});
+
+test("structure responses use a topic anchor and never promote point suggestions", () => {
+  assert.throws(() => normalizeStructures({ suggestions: [] }, "p"), /structures/);
+  const [result] = normalizeStructures({ structures: [{ title: "结构", prompt: svg,
+    relationships: 5, complexity: 4, benefit: 5 }] }, "p");
+  assert.equal(result.point_id, "p");
+  assert.equal(result.visual_type, "svg");
+});
+
+test("deduplicate across stored visuals, formats and suggestions without conflating operators", () => {
+  const item = { visual_type: "svg", point_id: "a", title: "HTTP 请求", caption: "请求与响应的对应关系", prompt: svg,
+    complexity: 4, relationships: 5, benefit: 5 };
+  const saved = [{ title: "http请求？", caption: "读图结论：请求与响应的对应关系。", visual_type: "image" }];
+  assert.equal(selectVisualSuggestions([item, { ...item, title: "另一标题" }], false, saved).length, 0);
+  assert.equal(selectVisualSuggestions([item, { ...item, title: "另一标题", prompt: "other" }], false).length, 1);
+  assert.equal(selectVisualSuggestions([{ ...item, title: "i++" }], false, [{ title: "++i" }]).length, 1);
+});
+test("model context only includes explicitly approved diagrams", () => {
+  const rows = ["approved", "pending", "rejected", undefined].map(status => ({
+    title: String(status), caption: "说明", status, source_content: "A --> B", visual_type: "mermaid",
+  }));
+  assert.deepEqual(diagramContext(rows).map(item => item.title), ["approved"]);
+  assert.deepEqual(diagramContext(rows.slice(1)), []);
+});
+test("overview context keeps brief prose without chapter headings or code", async () => {
+  const { overviewContext } = await import("../lib/visual-enhancement.ts");
+  const point = { content_md: "## 局部案例\n```mermaid\nA-->B\n```\n" + "说明".repeat(500) };
+  assert.deepEqual(overviewContext([point, { content_md: null }]), ["说明".repeat(160)]);
+  assert.equal(overviewContext(Array(30).fill(point)).join("").length, 6000);
 });

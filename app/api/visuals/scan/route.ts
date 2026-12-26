@@ -4,31 +4,38 @@ import { resolveModelConfig, type AiModelConfig } from "@/lib/ai-model-groups";
 import { diagramGuidance } from "@/lib/diagram-guidance";
 import { analysisEndpoint, analysisFailure, requestAnalysis } from "@/lib/visual-analysis";
 import { visualAdmin } from "@/lib/visual-auth";
-import { overviewOrder, topicVisualLimit, extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
+import { asExistingDiagram, diagramContext, normalizeStructures, overviewContext, pointContext, type ExistingDiagram, overviewOrder, topicVisualLimit, extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
 
 export const maxDuration = 300;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
 type ScanPoint = { id: string; title: string; content_md: string | null; parent_id: string | null };
 
-async function analyze(topic: string, chapter: string, points: ScanPoint[], conversion: boolean, config: AiModelConfig, covered: string[], overview = false) {
-  const limit = overview ? Math.max(120, Math.floor(24000 / points.length)) : 3000;
+async function analyze(topic: string, chapter: string, points: ScanPoint[], conversion: boolean, config: AiModelConfig, covered: ExistingDiagram[], overview = false) {
+  const context = `依据已有图示的标题和描述去重。已解释过的关系不要换标题、换画法或换图种重画。已有图示：${JSON.stringify(diagramContext(covered))}`;
   const endpoint = analysisEndpoint(config.baseUrl);
   const requestBody = JSON.stringify({ model: config.model, response_format: { type: "json_object" }, messages: [
     { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。严格返回 JSON。" },
-    { role: "user", content: `
+    { role: "user", content: overview ? `
+专题标题：${JSON.stringify(topic)}
+仅根据专题标题判断是否需要整体结构图。需要时用 SVG 展示标题所指对象的核心组成与相互关系。正文摘录仅用于核对细节，不按章节或案例分别配图。
+${context}
+${diagramGuidance}
+无需结构图或已有图示已覆盖时返回 {"structures":[]}，否则按理解价值评分（0–5）并返回：
+{"structures":[{"title":"整体结构标题","caption":"读图结论","rationale":"这张图如何帮助理解整体","prompt":"完整 SVG","complexity":4,"relationships":4,"benefit":5}]}
+正文摘录：${JSON.stringify(overviewContext(points))}
+` : `
 专题：${topic}；章节：${chapter}。
-按内容需要自行判断是否配图及数量，整个专题最多保留 ${topicVisualLimit} 条。避免重复已有图示：${JSON.stringify(covered)}。
-${overview ? "判断该专题是否需要结构图。需要时生成 SVG，否则返回空数组。" :
-  conversion ? "评估正文中的 Mermaid 图，值得改进时生成保留原意的 SVG。" :
+按内容需要自行判断是否配图及数量，整个专题最多保留 ${topicVisualLimit} 条。${context}
+${conversion ? "评估正文中的 Mermaid 图，值得改进时生成保留原意的 SVG。" :
     "针对知识点中值得图解的内容，自行选择 SVG、Markdown 表格或手绘图片。手绘图片给出中文构图说明。"}
 图注说明读图结论，避免臆造事实。
 ${diagramGuidance}
 complexity 为理解复杂度，relationships 为关系推演难度，benefit 为减少误解的程度，各 0–5 分。轻微帮助最多 2 分。
 优先级 = complexity × 0.4 + relationships × 0.3 + benefit × 0.3。benefit 和优先级均至少 4。
 没有合适内容返回 {"suggestions":[]}。否则返回：
-{"suggestions":[{"point_id":"原始 ID","visual_type":"${overview || conversion ? "svg" : "svg|table|image"}","title":"简短标题","caption":"一句话说明读图结论","rationale":"指出读者容易误判的具体关系","prompt":"对应类型的内容","complexity":4,"relationships":4,"benefit":5}]}
-知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: conversion ? point.content_md : point.content_md?.slice(0, limit) })))}` },
+{"suggestions":[{"point_id":"原始 ID","visual_type":"${conversion ? "svg" : "svg|table|image"}","title":"简短标题","caption":"一句话说明读图结论","rationale":"指出读者容易误判的具体关系","prompt":"对应类型的内容","complexity":4,"relationships":4,"benefit":5}]}
+知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, ...(conversion ? { content: point.content_md } : pointContext(point.content_md || "", 3000)) })))}` },
   ] });
   let response: Awaited<ReturnType<typeof requestAnalysis>> | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -49,7 +56,8 @@ complexity 为理解复杂度，relationships 为关系推演难度，benefit �
   const payload = await response.json() as { choices?: { message?: { content?: unknown } }[] };
   const raw = payload.choices?.[0]?.message?.content;
   if (typeof raw !== "string") throw new Error("视觉分析模型未返回 JSON");
-  return normalizeVisualSuggestions(JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")), new Set(points.map(point => point.id)));
+  const data = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  return overview ? normalizeStructures(data, points[0].id) : normalizeVisualSuggestions(data, new Set(points.map(point => point.id)));
 }
 
 export async function POST(request: Request) {
@@ -103,10 +111,10 @@ export async function POST(request: Request) {
     return job?.status === "cancelled";
   }
   try {
-    const { data: existing, error: existingError } = await retryScanStore(() => db.from("knowledge_point_visuals").select("knowledge_point_id,title,replaces_mermaid").eq("topic_id", topic.id));
+    const { data: existing, error: existingError } = await retryScanStore(() => db.from("knowledge_point_visuals").select("knowledge_point_id,title,caption,visual_type,source_content,status,replaces_mermaid").eq("topic_id", topic.id));
     if (existingError) throw new Error(`读取已有图示失败：${existingError.message}`);
     const previous = existing || [];
-    const covered = previous.map(row => row.title);
+    const covered: ExistingDiagram[] = [...previous];
     const conversion = body.mode === "mermaid";
     const sections = (points || []).filter(point => !point.parent_id);
     const all = sections.flatMap(section => (points || []).filter(point => point.parent_id === section.id)
@@ -115,8 +123,8 @@ export async function POST(request: Request) {
     if (!conversion && all.length) {
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const proposals = await analyze(topic.title, "全专题", all, false, modelConfig, covered, true);
-      overviews = selectVisualSuggestions(proposals.filter(item => !covered.includes(item.title)), true);
-      covered.push(...overviews.map(item => item.title));
+      overviews = selectVisualSuggestions(proposals, true, covered);
+      covered.push(...overviews.map(asExistingDiagram));
     }
     const eligible = body.mode === "structure" ? [] : (points || []).filter(point => point.parent_id && (!conversion ||
       (extractMermaid(point.content_md || "").length && !previous.some(row => row.knowledge_point_id === point.id && row.replaces_mermaid))));
@@ -129,15 +137,19 @@ export async function POST(request: Request) {
         if (await cancelled()) return Response.json({ jobId, cancelled: true });
         const chunk = group.points.slice(start, start + 8);
         const proposals = await analyze(topic.title, group.title, chunk, conversion, modelConfig, covered);
-        for (const item of selectVisualSuggestions(proposals, conversion)) {
-          if (covered.includes(item.title)) continue;
+        for (const item of selectVisualSuggestions(proposals, conversion, covered)) {
           candidates.push(item);
-          covered.push(item.title);
+          covered.push(asExistingDiagram(item));
         }
       }
     }
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
-    const rows = selectVisualSuggestions(candidates, conversion).map(item => ({
+    // Another scan or reviewer may have added visuals while the model was running.
+    const latest = candidates.length ? await retryScanStore(() => db.from("knowledge_point_visuals")
+      .select("title,caption,visual_type,source_content,status").eq("topic_id", topic.id)) : null;
+    if (latest?.error) throw scanStoreError("复查已有图示", latest);
+    if (await cancelled()) return Response.json({ jobId, cancelled: true });
+    const rows = selectVisualSuggestions(candidates, conversion, latest?.data ?? previous).map(item => ({
       topic_id: topic.id, knowledge_point_id: overviews.includes(item) ? all[0].id : item.point_id,
       sort_order: overviews.includes(item) ? overviewOrder : 0,
       point_title: overviews.includes(item) ? "专题总览" : eligible.find(point => point.id === item.point_id)?.title || "知识点",
