@@ -1,34 +1,34 @@
+import { scanHistoryMode, type ScanBatch } from "@/lib/visual-scan-batch";
 import { retryScanStore, saveScanRows, scanStoreError } from "@/lib/visual-scan-store";
 import { resolveModelConfig, type AiModelConfig } from "@/lib/ai-model-groups";
 import { diagramGuidance } from "@/lib/diagram-guidance";
 import { analysisEndpoint, analysisFailure, requestAnalysis } from "@/lib/visual-analysis";
 import { visualAdmin } from "@/lib/visual-auth";
-import { extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
+import { overviewOrder, topicVisualLimit, extractMermaid, selectVisualSuggestions, type VisualSuggestion, normalizeVisualSuggestions, shouldSkipVisualScan, visualPriority } from "@/lib/visual-enhancement";
 
 export const maxDuration = 300;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
 type ScanPoint = { id: string; title: string; content_md: string | null; parent_id: string | null };
 
-async function analyze(topic: string, chapter: string, points: ScanPoint[], conversion: boolean, config: AiModelConfig) {
+async function analyze(topic: string, chapter: string, points: ScanPoint[], conversion: boolean, config: AiModelConfig, covered: string[], overview = false) {
+  const limit = overview ? Math.max(120, Math.floor(24000 / points.length)) : 3000;
   const endpoint = analysisEndpoint(config.baseUrl);
   const requestBody = JSON.stringify({ model: config.model, response_format: { type: "json_object" }, messages: [
-    { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。默认不配图，严格返回 JSON。" },
+    { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。严格返回 JSON。" },
     { role: "user", content: `
 专题：${topic}；章节：${chapter}。
-仅在读者难以从正文推断关键关系、结果或变化时，挑选最有帮助的一处。每批最多一条，允许零条。
-定义、清单、简单步骤、易懂示例、装饰或重复正文的内容全部跳过。仅使用原文事实，保留决定结果的前提。
-先在所有候选中选最能解释专题核心问题的机制。区分必然结果与可能结果，不推断原文未说明的结果。图注写清成立前提和结论。
-${conversion ? "仅当原有图解难以阅读且能用一张 SVG 完整保留全部原图的条件、方向和结果时，才建议 svg。禁止其他类型。" : `
-优先用 svg 解释数据流、状态变化、时序、组件边界或对象引用。用一个具体输入展示关键变化和结果。
-多维度对比可选 table，prompt 给出完整 Markdown 表格。
-仅当复杂空间关系确实需要手绘且 SVG 或表格无法清楚表达时才选 image。prompt 给出中文构图、必要标签和方向，架构图以“架构图”开头。`}
+按内容需要自行判断是否配图及数量，整个专题最多保留 ${topicVisualLimit} 条。避免重复已有图示：${JSON.stringify(covered)}。
+${overview ? "判断该专题是否需要结构图。需要时生成 SVG，否则返回空数组。" :
+  conversion ? "评估正文中的 Mermaid 图，值得改进时生成保留原意的 SVG。" :
+    "针对知识点中值得图解的内容，自行选择 SVG、Markdown 表格或手绘图片。手绘图片给出中文构图说明。"}
+图注说明读图结论，避免臆造事实。
 ${diagramGuidance}
 complexity 为理解复杂度，relationships 为关系推演难度，benefit 为减少误解的程度，各 0–5 分。轻微帮助最多 2 分。
-优先级 = complexity × 0.4 + relationships × 0.3 + benefit × 0.3。benefit 和优先级均至少 4，image 还需 benefit 为 5 且优先级至少 4.5。
+优先级 = complexity × 0.4 + relationships × 0.3 + benefit × 0.3。benefit 和优先级均至少 4。
 没有合适内容返回 {"suggestions":[]}。否则返回：
-{"suggestions":[{"point_id":"原始 ID","visual_type":"${conversion ? "svg" : "svg|table|image"}","title":"简短标题","caption":"一句话说明读图结论","rationale":"指出读者容易误判的具体关系","prompt":"对应类型的内容","complexity":4,"relationships":4,"benefit":5}]}
-知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: conversion ? point.content_md : point.content_md?.slice(0, 3000) })))}` },
+{"suggestions":[{"point_id":"原始 ID","visual_type":"${overview || conversion ? "svg" : "svg|table|image"}","title":"简短标题","caption":"一句话说明读图结论","rationale":"指出读者容易误判的具体关系","prompt":"对应类型的内容","complexity":4,"relationships":4,"benefit":5}]}
+知识点：${JSON.stringify(points.map(point => ({ id: point.id, title: point.title, content: conversion ? point.content_md : point.content_md?.slice(0, limit) })))}` },
   ] });
   let response: Awaited<ReturnType<typeof requestAnalysis>> | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -56,16 +56,16 @@ export async function POST(request: Request) {
   const access = await visualAdmin(request);
   if (access.error) return access.error;
   const { db, userId } = access;
-  let body: { topicId?: string; mode?: "topic" | "library" | "mermaid"; jobId?: string; force?: boolean; previousScan?: string | null; groupId?: string };
+  let body: { topicId?: string; mode?: "topic" | ScanBatch["mode"]; jobId?: string; force?: boolean; previousScan?: string | null; groupId?: string };
   try { body = await request.json(); } catch { return Response.json({ error: "请求格式错误" }, { status: 400 }); }
-  if (!body?.topicId || !uuid.test(body.topicId) || !["topic", "library", "mermaid"].includes(body.mode || "")) return Response.json({ error: "扫描参数无效" }, { status: 400 });
+  if (!body?.topicId || !uuid.test(body.topicId) || !["topic", "library", "mermaid", "structure"].includes(body.mode || "")) return Response.json({ error: "扫描参数无效" }, { status: 400 });
   if (body.groupId !== undefined && typeof body.groupId !== "string") return Response.json({ error: "模型分组无效" }, { status: 400 });
   const { data: topic, error: topicError } = await retryScanStore(() => db.from("topics").select("id,title").eq("id", body.topicId).single());
   if (topicError || !topic) return Response.json({ error: "找不到专题" }, { status: 404 });
   let modelConfig: AiModelConfig;
   try { modelConfig = await resolveModelConfig(db, userId, body.groupId); }
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "模型分组不可用" }, { status: 400 }); }
-  const scanKind = body.mode === "mermaid" ? "mermaid" : "general";
+  const scanKind = scanHistoryMode(body.mode);
   if (body.mode !== "topic") {
     const { data: previous, error: historyError } = await retryScanStore(() => db.from("visual_topic_scans").select("topic_id,scanned_at").eq("topic_id", topic.id).eq("scan_mode", scanKind).maybeSingle());
     if (historyError) return Response.json({ error: historyError.message }, { status: 503 });
@@ -103,36 +103,44 @@ export async function POST(request: Request) {
     return job?.status === "cancelled";
   }
   try {
-    const { data: existing, error: existingError } = await retryScanStore(() => db.from("knowledge_point_visuals").select("knowledge_point_id").eq("topic_id", topic.id));
+    const { data: existing, error: existingError } = await retryScanStore(() => db.from("knowledge_point_visuals").select("knowledge_point_id,title,replaces_mermaid").eq("topic_id", topic.id));
     if (existingError) throw new Error(`读取已有图示失败：${existingError.message}`);
-    const occupied = new Set(existing?.map(row => row.knowledge_point_id));
+    const previous = existing || [];
+    const covered = previous.map(row => row.title);
     const conversion = body.mode === "mermaid";
     const sections = (points || []).filter(point => !point.parent_id);
-    const eligible = (points || []).filter(point => {
-      if (!point.parent_id) return false;
-      if (occupied.has(point.id)) return false;
-      return (extractMermaid(point.content_md || "").length > 0) === conversion;
-    });
+    const all = sections.flatMap(section => (points || []).filter(point => point.parent_id === section.id)
+      .map(point => ({ ...point, title: section.title + " / " + point.title })));
+    let overviews: VisualSuggestion[] = [];
+    if (!conversion && all.length) {
+      if (await cancelled()) return Response.json({ jobId, cancelled: true });
+      const proposals = await analyze(topic.title, "全专题", all, false, modelConfig, covered, true);
+      overviews = selectVisualSuggestions(proposals.filter(item => !covered.includes(item.title)), true);
+      covered.push(...overviews.map(item => item.title));
+    }
+    const eligible = body.mode === "structure" ? [] : (points || []).filter(point => point.parent_id && (!conversion ||
+      (extractMermaid(point.content_md || "").length && !previous.some(row => row.knowledge_point_id === point.id && row.replaces_mermaid))));
     const groups = sections.map(section => ({ title: section.title, points: eligible.filter(point => point.parent_id === section.id) }));
     const ungrouped = eligible.filter(point => !sections.some(section => section.id === point.parent_id));
     if (ungrouped.length) groups.push({ title: "其他知识点", points: ungrouped });
-    // Compare related explanations across chapters in one request for small topics.
-    const batches = eligible.length <= 8 ? [{ title: "专题综合", points: eligible }] : groups;
-    const candidates: VisualSuggestion[] = [];
-    for (const group of batches) {
-      const chapter: VisualSuggestion[] = [];
+    const candidates = [...overviews];
+    for (const group of groups) {
       for (let start = 0; start < group.points.length; start += 8) {
         if (await cancelled()) return Response.json({ jobId, cancelled: true });
         const chunk = group.points.slice(start, start + 8);
-        chapter.push(...await analyze(topic.title, group.title, chunk, conversion, modelConfig));
+        const proposals = await analyze(topic.title, group.title, chunk, conversion, modelConfig, covered);
+        for (const item of selectVisualSuggestions(proposals, conversion)) {
+          if (covered.includes(item.title)) continue;
+          candidates.push(item);
+          covered.push(item.title);
+        }
       }
-      const [best] = selectVisualSuggestions(chapter, conversion);
-      if (best) candidates.push(best);
     }
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
     const rows = selectVisualSuggestions(candidates, conversion).map(item => ({
-      topic_id: topic.id, knowledge_point_id: item.point_id,
-      point_title: eligible.find(point => point.id === item.point_id)?.title || "知识点",
+      topic_id: topic.id, knowledge_point_id: overviews.includes(item) ? all[0].id : item.point_id,
+      sort_order: overviews.includes(item) ? overviewOrder : 0,
+      point_title: overviews.includes(item) ? "专题总览" : eligible.find(point => point.id === item.point_id)?.title || "知识点",
       visual_type: item.visual_type, title: item.title, caption: item.caption,
       rationale: item.rationale, source_content: item.prompt,
       priority_score: visualPriority(item.complexity, item.relationships, item.benefit),

@@ -10,7 +10,7 @@ const attributes = new Set((
 ).split(" "));
 
 // Re-serialize a static subset so preview, approval and downloaded files use the same markup.
-export function visualSvg(source: string): string | null {
+export function visualSvg(source: string, layout = false): string | null {
   const raw = source.trim().replace(/^```(?:svg|xml)?\s*\n([\s\S]*?)\n```$/i, "$1").trim();
   if (raw.length > 24000 || !/^<svg\s/i.test(raw) || !/<\/svg>$/i.test(raw)) return null;
   let invalid = false;
@@ -59,6 +59,84 @@ export function visualSvg(source: string): string | null {
   root.attrs = root.attrs.filter(attr => !["width", "height", "xmlns", "font-family"].includes(attr.name));
   root.attrs.push({ name: "xmlns", value: namespace }, { name: "width", value: String(width) },
     { name: "height", value: String(height) }, { name: "font-family", value: "system-ui, Microsoft YaHei, sans-serif" });
+  if (layout) improveSpacing(root, box[0], width);
   const result = serializeOuter(root).replaceAll("&nbsp;", "&#160;");
   return result.length <= 24000 ? result : null;
+}
+
+type SvgNode = DefaultTreeAdapterMap["element"];
+
+function attr(node: SvgNode, name: string) {
+  return node.attrs.find(item => item.name === name)?.value;
+}
+
+function set(node: SvgNode, name: string, value: string) {
+  const item = node.attrs.find(item => item.name === name);
+  if (item) item.value = value;
+  else node.attrs.push({ name, value });
+}
+
+// Keep the original source editable. Only adjust geometry in the displayed copy.
+function improveSpacing(root: SvgNode, left: number, width: number) {
+  const elements = (parent: SvgNode) => parent.childNodes.filter((node): node is SvgNode => "tagName" in node);
+  const nodes = elements(root);
+  for (const marker of nodes.flatMap(node => node.tagName === "defs" ? elements(node) : [node])) {
+    if (marker.tagName !== "marker" || attr(marker, "markerUnits") === "userSpaceOnUse") continue;
+    const w = Number(attr(marker, "markerWidth"));
+    const h = Number(attr(marker, "markerHeight"));
+    if (!(w > 0 && h > 0 && Math.max(w, h) >= 6)) continue;
+    // Convert simple right-facing triangle tips only. Preserve custom marker shapes.
+    const [tip] = elements(marker);
+    const points = attr(marker, "viewBox") || tip?.tagName !== "path" ? [] :
+      attr(tip, "d")?.trim().split(/[MLZ,\s]+/).filter(Boolean).map(Number);
+    if (points?.length === 6 && points.join() === [0, 0, w, h / 2, 0, h].join() &&
+        attr(tip, "fill") && attr(tip, "fill") !== "none" && !attr(tip, "transform")) {
+      set(tip, "stroke", attr(tip, "fill")!);
+      set(tip, "fill", "none");
+      set(tip, "stroke-width", String(w * 0.14));
+      set(tip, "d", `M1 1 L${w - 1} ${h / 2} L1 ${h - 1}`);
+      set(marker, "refX", String(w - 1));
+    }
+    if (!attr(marker, "viewBox")) set(marker, "viewBox", `0 0 ${w} ${h}`);
+    const scale = 11 / Math.max(w, h);
+    set(marker, "markerUnits", "userSpaceOnUse");
+    set(marker, "markerWidth", String(w * scale));
+    set(marker, "markerHeight", String(h * scale));
+  }
+  const labels = nodes.filter(node => node.tagName === "text");
+  for (const label of labels) {
+    if (attr(label, "transform") || attr(label, "text-anchor") !== "middle") continue;
+    const x = Number(attr(label, "x"));
+    const y = Number(attr(label, "y"));
+    const size = Number(attr(label, "font-size"));
+    if (!(size > 0)) continue;
+    const spans = elements(label);
+    if (spans.length) {
+      const frame = nodes.find(node => {
+        if (node.tagName !== "rect" || attr(node, "transform")) return false;
+        const top = Number(attr(node, "y"));
+        return Number(attr(node, "x")) + Number(attr(node, "width")) / 2 === x &&
+          top < y && top + Number(attr(node, "height")) > y && Number(attr(node, "width")) < width / 2;
+      });
+      if (frame) {
+        const available = Number(attr(frame, "width")) - 16;
+        const longest = Math.max(...spans.map(span => span.childNodes.reduce((sum, child) =>
+          sum + ("value" in child ? Array.from(child.value.trim()).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.56 : 1), 0) : 0), 0)));
+        if (longest * size > available && available > 0) {
+          set(label, "font-size", String(Math.max(size * 0.85, Math.floor(available / longest))));
+        }
+      }
+      continue;
+    }
+    const vertical = nodes.some(node => node.tagName === "line" && !attr(node, "transform") &&
+      attr(node, "marker-end") && Number(attr(node, "x1")) === x && Number(attr(node, "x2")) === x &&
+      (y - Number(attr(node, "y1"))) * (y - Number(attr(node, "y2"))) < 0);
+    if (!vertical || labels.some(other => other !== label && Math.abs(Number(attr(other, "y")) - y) < size * 1.2)) continue;
+    const length = label.childNodes.reduce((sum, child) => sum + ("value" in child ? Array.from(child.value).length : 0), 0);
+    const required = size * length + 32;
+    const direction = left + width - x >= required ? 1 : x - left >= required ? -1 : 0;
+    if (!direction) continue;
+    set(label, "x", String(x + direction * 14));
+    set(label, "text-anchor", direction > 0 ? "start" : "end");
+  }
 }

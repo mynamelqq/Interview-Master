@@ -2,7 +2,7 @@ type Target = { id: string; previousScan: string | null };
 type Failure = Target & { reason: string };
 
 export type ScanBatch = {
-  mode: "library" | "mermaid";
+  mode: "library" | "mermaid" | "structure";
   jobId: string;
   total: number;
   phase: "scan" | "retry";
@@ -40,4 +40,8 @@ export function advanceBatch(batch: ScanBatch, reason?: string): ScanBatch {
 
 export function completedCount(batch: ScanBatch) {
   return batch.total - batch.queue.length - batch.failures.length;
+}
+
+export function scanHistoryMode(mode: ScanBatch["mode"] | "topic" | null | undefined) {
+  return mode === "mermaid" || mode === "structure" ? mode : "general";
 }

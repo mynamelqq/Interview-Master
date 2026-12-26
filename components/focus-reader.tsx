@@ -7,7 +7,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { PointNotes } from "@/components/point-notes";
 import { PointContent } from "@/components/point-content";
 import { PointVisuals } from "@/components/point-visuals";
-import type { Visual } from "@/lib/visual-enhancement";
+import { isTopicOverview, type Visual } from "@/lib/visual-enhancement";
 import { InterviewFollowups } from "@/components/interview-followups";
 import { TopicAnswerFocus } from "@/components/topic-answer-focus";
 import { readTopicAnswer } from "@/lib/topic-answer";
@@ -129,7 +129,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
   const visualsByPoint = useMemo(() => {
     const grouped = new Map<string, Visual[]>();
     for (const visual of visuals) {
-      if (!visual.knowledge_point_id) continue;
+      if (!visual.knowledge_point_id || isTopicOverview(visual)) continue;
       const list = grouped.get(visual.knowledge_point_id);
       if (list) list.push(visual);
       else grouped.set(visual.knowledge_point_id, [visual]);
@@ -299,6 +299,7 @@ export function FocusReader({ topic, category, sections, points, visuals, notes,
     {!tocOpen && <button className="focus-back-to-top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>↑</button>}
 
     <article className="focus-article"><div className="focus-title"><div className="focus-category">{category} · 专题阅读</div><h1>{topic.title}</h1><TopicAnswerFocus answer={readTopicAnswer(sections[0]?.content_md)} summary={topic.summary} /><div className="focus-progress-caption"><span>阅读进度 <strong>{progress}%</strong></span><FocusTimer userId={userId} topicId={topic.id} /></div>{bookmark && <button className="focus-resume" onClick={resume}>继续上次阅读（{bookmark.progress}%） →</button>}</div>
+      <PointVisuals visuals={visuals.filter(isTopicOverview)} />
       <FocusChapters sections={sections} pointsBySection={pointsBySection} visualsByPoint={visualsByPoint} notes={notes} canGenerateAnswers={canGenerateAnswers} onGenerateAnswer={onGenerateAnswer} />
       {topic.status === "published" && onRandomTopic && (
         <div className="focus-end-actions">

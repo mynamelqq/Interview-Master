@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { advanceBatch, completedCount, readBatch, retryFailures } from "../lib/visual-scan-batch.ts";
+import { advanceBatch, completedCount, readBatch, retryFailures, scanHistoryMode } from "../lib/visual-scan-batch.ts";
 
 const batch = {
   jobId: "job", mode: "library", phase: "scan", total: 3, failures: [],
@@ -31,4 +31,13 @@ test("clean completion needs no second pass and unrelated or malformed checkpoin
   assert.equal(completedCount(done), 3);
   assert.equal(readBatch(JSON.stringify(batch), "mermaid"), null);
   assert.equal(readBatch("{", "library"), null);
+});
+
+test("structure scans resume independently from general and Mermaid scans", () => {
+  const raw = JSON.stringify({ ...batch, mode: "structure" });
+  assert.equal(readBatch(raw, "structure").queue.length, 3);
+  assert.equal(readBatch(raw, "library"), null);
+  assert.equal(readBatch(raw, "mermaid"), null);
+  assert.deepEqual(["topic", "library", "mermaid", "structure"].map(scanHistoryMode),
+    ["general", "general", "mermaid", "structure"]);
 });

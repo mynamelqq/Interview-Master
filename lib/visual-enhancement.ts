@@ -1,5 +1,13 @@
 import { visualSvg } from "./visual-svg.ts";
 
+// Negative order reserves a position before the first chapter while retaining the point FK.
+export const topicVisualLimit = 5;
+export const overviewOrder = -1;
+
+export function isTopicOverview(visual: { sort_order: number; visual_type: string }) {
+  return visual.sort_order === overviewOrder && visual.visual_type === "svg";
+}
+
 export type VisualType = "mermaid" | "svg" | "image" | "interactive" | "table";
 export type Visual = {
   id: string;
@@ -44,7 +52,7 @@ export function topicApprovals(topicId: string, visuals: Visual[], pointIds: Set
   });
 }
 
-export function shouldSkipVisualScan(mode: "topic" | "library" | "mermaid", previouslyScanned: boolean, force: boolean): boolean {
+export function shouldSkipVisualScan(mode: "topic" | "library" | "mermaid" | "structure", previouslyScanned: boolean, force: boolean): boolean {
   return mode !== "topic" && previouslyScanned && !force;
 }
 
@@ -53,21 +61,18 @@ export function visualPriority(complexity: number, relationships: number, benefi
 }
 
 export function isWorthVisualizing(suggestion: VisualSuggestion): boolean {
-  const image = suggestion.visual_type === "image";
-  return suggestion.benefit >= (image ? 5 : 4) &&
-    visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= (image ? 4.5 : 4);
+  return suggestion.benefit >= 4 && visualPriority(suggestion.complexity, suggestion.relationships, suggestion.benefit) >= 4;
 }
 
 export function selectVisualSuggestions(candidates: VisualSuggestion[], conversion: boolean): VisualSuggestion[] {
   const score = (item: VisualSuggestion) => visualPriority(item.complexity, item.relationships, item.benefit);
   const sorted = candidates.filter(item => isWorthVisualizing(item) && (!conversion || item.visual_type === "svg"))
-    .sort((a, b) => score(b) - score(a) || Number(a.visual_type === "image") - Number(b.visual_type === "image"));
+    .sort((a, b) => score(b) - score(a));
   const selected: VisualSuggestion[] = [];
   for (const item of sorted) {
-    if (selected.some(other => other.point_id === item.point_id || other.title === item.title ||
-      (other.visual_type === "image" && item.visual_type === "image"))) continue;
+    if (selected.some(other => other.title === item.title || other.prompt === item.prompt && !!item.prompt)) continue;
     selected.push(item);
-    if (selected.length === 3) break;
+    if (selected.length === topicVisualLimit) break;
   }
   return selected;
 }

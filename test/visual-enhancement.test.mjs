@@ -1,7 +1,7 @@
 import { visualSvg } from "../lib/visual-svg.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, selectVisualSuggestions, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
+import { isTopicOverview, overviewOrder, detectImageFormat, extractMermaid, imageBase64, imageGenerationBody, imageGenerationEndpoint, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint, isPng, isWorthVisualizing, normalizeVisualSuggestions, resolveImageEndpoint, selectVisualSuggestions, shouldSkipVisualScan, topicApprovals, visualPriority, withoutMermaid } from "../lib/visual-enhancement.ts";
 
 test("topic approval spans pages and uses current edits without approving unrelated or unavailable visuals", () => {
   const base = { topic_id: "a", knowledge_point_id: "p", status: "pending", visual_type: "mermaid", generation_status: "idle", source_content: "original" };
@@ -45,15 +45,18 @@ test("batch visual scans skip completed topics unless explicitly selected for re
   assert.equal(shouldSkipVisualScan("library", false, false), false);
 });
 
-test("rank suggestions by benefit, cap hand-drawn images and only convert old diagrams to SVG", () => {
+test("rank suggestions by benefit, allow multiple illustrations and only convert old diagrams to SVG", () => {
   const item = { visual_type: "image", complexity: 2, relationships: 4, benefit: 4 };
   assert.equal(isWorthVisualizing(item), false);
-  assert.equal(isWorthVisualizing({ ...item, complexity: 5 }), false);
+  assert.equal(isWorthVisualizing({ ...item, complexity: 5 }), true);
   const candidates = ["image", "image", "svg", "table", "svg"].map((visual_type, i) => ({
     visual_type, point_id: String(i), title: String(i), complexity: 5, relationships: i === 1 ? 5 : 4, benefit: 5,
   }));
-  assert.deepEqual(selectVisualSuggestions(candidates, false).map(row => row.title), ["1", "2", "3"]);
+  assert.deepEqual(selectVisualSuggestions(candidates, false).map(row => row.title), ["1", "0", "2", "3", "4"]);
   assert.deepEqual(selectVisualSuggestions(candidates, true).map(row => row.title), ["2", "4"]);
+  const many = Array.from({ length: 8 }, (_, i) => ({ ...candidates[2], title: String(i), point_id: String(i) }));
+  assert.equal(selectVisualSuggestions(many, false).length, 5);
+  assert.equal(selectVisualSuggestions(many.map(row => ({ ...row, visual_type: "image", point_id: "same" })), false).length, 5);
   assert.deepEqual(selectVisualSuggestions([item], false), []);
 });
 
@@ -123,4 +126,20 @@ test("simulated image payloads identify supported formats and preserve upstream 
   assert.match(imageResponseDiagnostic(new TextEncoder().encode('{"error":{"message":"服务拥挤"}}')), /服务拥挤/);
   assert.match(imageResponseDiagnostic(new TextEncoder().encode("<html>gateway error</html>"), "text/html"), /HTML/);
   assert.match(imageResponseDiagnostic(new TextEncoder().encode("oops"), "text/plain"), /响应开头/);
+});
+test("SVG preview limits stroke-scaled arrows and moves labels clear of vertical connectors", () => {
+  const raw = svg.replace('id="tip"', 'id="tip" markerWidth="10" markerHeight="10"')
+    .replace('x2="80"', 'x1="320" x2="320" y1="20" y2="100"')
+    .replace("<text>", '<text x="320" y="60" text-anchor="middle" font-size="20">');
+  const preview = visualSvg(raw, true);
+  assert.match(preview, /markerWidth="11"/);
+  assert.match(preview, /text x="334".*text-anchor="start"/);
+  assert.match(visualSvg(raw), /markerWidth="10"/);
+});
+
+test("topic overview is independent of ordinary visuals on its anchor point", () => {
+  const row = { visual_type: "svg", sort_order: overviewOrder };
+  assert.equal(isTopicOverview(row), true);
+  assert.equal(isTopicOverview({ ...row, sort_order: 0 }), false);
+  assert.equal(isTopicOverview({ ...row, visual_type: "image" }), false);
 });

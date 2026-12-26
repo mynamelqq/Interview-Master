@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   const { data, error } = await access.db.from("visual_enhancement_jobs")
     .update({ status: "cancelled", updated_at: new Date().toISOString() })
     .eq("id", body.jobId).eq("user_id", access.userId).eq("status", "running")
-    .in("scan_mode", ["library", "mermaid"]).select("id");
+    .in("scan_mode", ["library", "mermaid", "structure"]).select("id");
   if (error) return Response.json({ error: error.message }, { status: 503 });
   if (!data?.length) return Response.json({ error: "任务已结束或不可停止" }, { status: 409 });
   return Response.json({ cancelled: true });
