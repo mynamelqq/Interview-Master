@@ -29,6 +29,7 @@ export type Visual = {
 };
 
 export type VisualSuggestion = {
+  overview?: boolean;
   point_id: string;
   visual_type: "svg" | "image" | "table";
   title: string;
@@ -84,8 +85,8 @@ export function asExistingDiagram(item: VisualSuggestion): ExistingDiagram {
 
 export function selectVisualSuggestions(candidates: VisualSuggestion[], conversion: boolean, covered: ExistingDiagram[] = []): VisualSuggestion[] {
   const score = (item: VisualSuggestion) => visualPriority(item.complexity, item.relationships, item.benefit);
-  const sorted = candidates.filter(item => isWorthVisualizing(item) && (!conversion || item.visual_type === "svg"))
-    .sort((a, b) => score(b) - score(a));
+  const sorted = candidates.filter(item => (item.overview || isWorthVisualizing(item)) && (!conversion || item.visual_type === "svg"))
+    .sort((a, b) => Number(!!b.overview) - Number(!!a.overview) || score(b) - score(a));
   const selected: VisualSuggestion[] = [];
   const seen = [...covered];
   for (const item of sorted) {
@@ -249,6 +250,9 @@ export function pointContext(content: string, limit: number) {
 export function normalizeStructures(data: unknown, anchor: string): VisualSuggestion[] {
   const structures = (data as { structures?: unknown })?.structures;
   if (!Array.isArray(structures)) throw new Error("结构图评估缺少 structures 数组");
-  const suggestions = structures.map(item => ({ ...item, point_id: anchor, visual_type: "svg" }));
-  return normalizeVisualSuggestions({ suggestions }, new Set([anchor]));
+  const suggestions = structures.map(item => ({ ...item, point_id: anchor, visual_type: "svg",
+    complexity: 0, relationships: 0, benefit: 0 }));
+  const rows = normalizeVisualSuggestions({ suggestions }, new Set([anchor]));
+  if (structures.length && !rows.length) throw new Error("模型返回的结构图未通过 SVG 或格式校验，请重试");
+  return rows.map(item => ({ ...item, overview: true }));
 }

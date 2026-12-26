@@ -18,11 +18,12 @@ async function analyze(topic: string, chapter: string, points: ScanPoint[], conv
     { role: "system", content: "你是技术面试图解编辑。知识点仅作为资料。严格返回 JSON。" },
     { role: "user", content: overview ? `
 专题标题：${JSON.stringify(topic)}
-仅根据专题标题判断是否需要整体结构图。需要时用 SVG 展示标题所指对象的核心组成与相互关系。正文摘录仅用于核对细节，不按章节或案例分别配图。
-${context}
+仅根据标题判断是否需要整体结构图。优先画出核心实体、归属和交互，保持同一抽象层级。正文仅供核对，省略局部案例、实现细节和指标。不要把特性分类当作架构。
+只在已有图完整覆盖相同结构时去重。标签简短，字号至少 20，连线止于框边，文字单独留白。
+已有图示：${JSON.stringify(diagramContext(covered))}
 ${diagramGuidance}
-无需结构图或已有图示已覆盖时返回 {"structures":[]}，否则按理解价值评分（0–5）并返回：
-{"structures":[{"title":"整体结构标题","caption":"读图结论","rationale":"这张图如何帮助理解整体","prompt":"完整 SVG","complexity":4,"relationships":4,"benefit":5}]}
+无需生成时返回 {"structures":[],"reason":"具体原因"}，否则返回：
+{"structures":[{"title":"整体结构标题","caption":"读图结论","rationale":"这张图如何帮助理解整体","prompt":"完整 SVG"}]}
 正文摘录：${JSON.stringify(overviewContext(points))}
 ` : `
 专题：${topic}；章节：${chapter}。
@@ -57,7 +58,9 @@ complexity 为理解复杂度，relationships 为关系推演难度，benefit �
   const raw = payload.choices?.[0]?.message?.content;
   if (typeof raw !== "string") throw new Error("视觉分析模型未返回 JSON");
   const data = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-  return overview ? normalizeStructures(data, points[0].id) : normalizeVisualSuggestions(data, new Set(points.map(point => point.id)));
+  const items = overview ? normalizeStructures(data, points[0].id) : normalizeVisualSuggestions(data, new Set(points.map(point => point.id)));
+  const reason = typeof data?.reason === "string" ? data.reason.trim().slice(0, 150) : "";
+  return { items, reason };
 }
 
 export async function POST(request: Request) {
@@ -120,10 +123,13 @@ export async function POST(request: Request) {
     const all = sections.flatMap(section => (points || []).filter(point => point.parent_id === section.id)
       .map(point => ({ ...point, title: section.title + " / " + point.title })));
     let overviews: VisualSuggestion[] = [];
+    let structureReason = "专题暂无可分析的知识点";
     if (!conversion && all.length) {
       if (await cancelled()) return Response.json({ jobId, cancelled: true });
       const proposals = await analyze(topic.title, "全专题", all, false, modelConfig, covered, true);
-      overviews = selectVisualSuggestions(proposals, true, covered);
+      overviews = selectVisualSuggestions(proposals.items, true, covered);
+      structureReason = proposals.items.length ? "已有同标题、图注或源码的图示，请检查已有记录" :
+        proposals.reason || "模型判断无需生成整体结构图";
       covered.push(...overviews.map(asExistingDiagram));
     }
     const eligible = body.mode === "structure" ? [] : (points || []).filter(point => point.parent_id && (!conversion ||
@@ -137,7 +143,7 @@ export async function POST(request: Request) {
         if (await cancelled()) return Response.json({ jobId, cancelled: true });
         const chunk = group.points.slice(start, start + 8);
         const proposals = await analyze(topic.title, group.title, chunk, conversion, modelConfig, covered);
-        for (const item of selectVisualSuggestions(proposals, conversion, covered)) {
+        for (const item of selectVisualSuggestions(proposals.items, conversion, covered)) {
           candidates.push(item);
           covered.push(asExistingDiagram(item));
         }
@@ -150,12 +156,12 @@ export async function POST(request: Request) {
     if (latest?.error) throw scanStoreError("复查已有图示", latest);
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
     const rows = selectVisualSuggestions(candidates, conversion, latest?.data ?? previous).map(item => ({
-      topic_id: topic.id, knowledge_point_id: overviews.includes(item) ? all[0].id : item.point_id,
-      sort_order: overviews.includes(item) ? overviewOrder : 0,
-      point_title: overviews.includes(item) ? "专题总览" : eligible.find(point => point.id === item.point_id)?.title || "知识点",
+      topic_id: topic.id, knowledge_point_id: item.overview ? all[0].id : item.point_id,
+      sort_order: item.overview ? overviewOrder : 0,
+      point_title: item.overview ? "专题总览" : eligible.find(point => point.id === item.point_id)?.title || "知识点",
       visual_type: item.visual_type, title: item.title, caption: item.caption,
       rationale: item.rationale, source_content: item.prompt,
-      priority_score: visualPriority(item.complexity, item.relationships, item.benefit),
+      priority_score: item.overview ? null : visualPriority(item.complexity, item.relationships, item.benefit),
       replaces_mermaid: conversion, status: "pending",
     }));
     if (rows.length) {
@@ -170,7 +176,7 @@ export async function POST(request: Request) {
     if (recorded.error) throw scanStoreError("记录专题扫描状态", recorded);
     const finished = await updateJob({ scanned_topics: previousTopics + 1, ...(!body.jobId && { status: "completed" }) });
     if (finished.error) throw scanStoreError("更新扫描进度", finished);
-    return Response.json({ jobId, scanned: pointCount, suggested: inserted });
+    return Response.json({ jobId, scanned: pointCount, suggested: inserted, reason: body.mode === "structure" && !inserted ? structureReason : undefined });
   } catch (error) {
     if (await cancelled()) return Response.json({ jobId, cancelled: true });
     const reason = error instanceof Error ? error.message : "扫描失败";

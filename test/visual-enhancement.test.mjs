@@ -183,3 +183,16 @@ test("overview context keeps brief prose without chapter headings or code", asyn
   assert.deepEqual(overviewContext([point, { content_md: null }]), ["说明".repeat(160)]);
   assert.equal(overviewContext(Array(30).fill(point)).join("").length, 6000);
 });
+
+test("a requested overall structure survives detail scoring while duplicates and invalid SVG do not", () => {
+  const structure = { title: "整体关系", prompt: svg };
+  const [overview] = normalizeStructures({ structures: [structure] }, "p");
+  const details = Array.from({ length: 5 }, (_, i) => ({ title: String(i), prompt: String(i),
+    visual_type: "table", complexity: 5, relationships: 5, benefit: 5 }));
+  const rows = selectVisualSuggestions([...details, overview], false);
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0], overview);
+  assert.deepEqual(selectVisualSuggestions([overview], true, [structure]), []);
+  assert.deepEqual(normalizeStructures({ structures: [] }, "p"), []);
+  assert.throws(() => normalizeStructures({ structures: [{ ...structure, prompt: "<svg/>" }] }, "p"), /校验/);
+});

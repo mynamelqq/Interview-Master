@@ -406,6 +406,7 @@ export function VisualCenter() {
         let batch: ScanBatch = resume ? retryFailures(resume) : { mode, jobId: job.id, total: queue.length, phase: "scan", queue, failures: [] };
         saveBatch(mode, batch);
         if (stopRequestedRef.current) await api("/api/visuals/cancel", { jobId });
+        const structureNotes: string[] = [];
         while (batch.queue.length && !stopRequestedRef.current) {
           if (!navigator.onLine) throw new ScanPaused("网络已断开，联网后可继续扫描");
           const { id, previousScan } = batch.queue[0];
@@ -415,6 +416,9 @@ export function VisualCenter() {
           try {
             const result = await api("/api/visuals/scan", { topicId: id, mode, jobId, previousScan, force: !!previousScan, groupId: selectedModelGroupId }, controller.signal);
             if (result.cancelled) { stopRequestedRef.current = true; break; }
+            if (mode === "structure" && result.reason) {
+              structureNotes.push(`《${topics.find(topic => topic.id === id)?.title || id}》${result.reason}`);
+            }
           } catch (caught) {
             if (stopRequestedRef.current || controller.signal.aborted) break;
             if (caught instanceof ScanPaused || !navigator.onLine) throw caught;
@@ -433,7 +437,7 @@ export function VisualCenter() {
           }).eq("id", job.id).eq("status", "running"));
           if (finished.error) throw scanStoreError("更新批量扫描状态", finished);
           if (!failed) saveBatch(mode, null);
-          setProgress(`扫描完成 ${completedCount(batch)} / ${batch.total}${summary ? "，" + summary : ""}`);
+          setProgress([`扫描完成 ${completedCount(batch)} / ${batch.total}${summary ? "，" + summary : ""}`, ...structureNotes].join("；"));
         }
       }
       await Promise.all([loadTopic(topicId), loadJobs(), loadScanHistory()]);
