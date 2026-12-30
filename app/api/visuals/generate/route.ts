@@ -2,6 +2,8 @@ import { resolveImageModelConfig, type AiImageModelConfig } from "@/lib/ai-model
 import { visualAdmin } from "@/lib/visual-auth";
 import { detectImageFormat, imageBase64, imageGenerationBody, imagePayloadError, imageResponseDiagnostic, imageResultUrl, isDashscopeImageEndpoint } from "@/lib/visual-enhancement";
 import { after } from "next/server";
+import { qiniu, qiniuEnabled, removeDiagram } from "@/lib/qiniu";
+import { visualWebp } from "@/lib/visual-webp";
 
 export const maxDuration = 300;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -77,15 +79,20 @@ export async function POST(request: Request) {
       if (!data.length || data.length > 10 * 1024 * 1024) throw new Error("生成图片为空或超过 10 MB");
       const format = detectImageFormat(data);
       if (!format) throw new Error(imageResponseDiagnostic(data));
-      const path = `${visual.knowledge_point_id}/${visual.id}-${crypto.randomUUID()}.${format.extension}`;
-      const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: format.contentType, cacheControl: "31536000", upsert: false });
-      if (uploadError) throw new Error(`保存图片失败：${uploadError.message}`);
+      const useQiniu = qiniuEnabled();
+      const path = `${visual.knowledge_point_id}/${visual.id}-${crypto.randomUUID()}.${useQiniu ? "q.webp" : format.extension}`;
+      if (useQiniu) {
+        await qiniu("PUT", path, await visualWebp(data));
+      } else {
+        const { error: uploadError } = await db.storage.from("knowledge-visuals").upload(path, data, { contentType: format.contentType, cacheControl: "31536000", upsert: false });
+        if (uploadError) throw new Error(`保存图片失败：${uploadError.message}`);
+      }
       const { error: saveError } = await db.from("knowledge_point_visuals").update({ storage_path: path, generation_status: "completed", generation_error: null, status: "approved", updated_at: new Date().toISOString() }).eq("id", visual.id);
       if (saveError) {
-        await db.storage.from("knowledge-visuals").remove([path]);
+        await removeDiagram(db, path);
         throw new Error(`保存图片记录失败：${saveError.message}`);
       }
-      if (visual.storage_path) await db.storage.from("knowledge-visuals").remove([visual.storage_path]);
+      if (visual.storage_path) await removeDiagram(db, visual.storage_path).catch(() => console.warn("旧图清理失败", visual.id));
       await db.from("visual_enhancement_jobs").update({ status: "approved", updated_at: new Date().toISOString() }).eq("id", imageJob.id);
     } catch (error) {
       const message = error instanceof Error ? error.message : "生成图片失败";

@@ -564,11 +564,9 @@ export function VisualCenter() {
     if (!window.confirm(`删除图示「${visual.title}」？`)) return;
     setBusy(visual.id); setError("");
     try {
-      const { error: deleteError } = await db.from("knowledge_point_visuals").delete().eq("id", visual.id);
-      if (deleteError) throw deleteError;
-      if (visual.storage_path) await db.storage.from("knowledge-visuals").remove([visual.storage_path]);
+      const result = await api("/api/visuals/delete", { visualId: visual.id }) as { warning?: string };
       setVisuals(current => current.filter(item => item.id !== visual.id));
-      setReviewNotice(`「${visual.title}」已删除`);
+      setReviewNotice(result.warning || `「${visual.title}」已删除`);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "删除失败"); }
     finally { setBusy(""); }
   }

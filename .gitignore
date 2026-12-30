@@ -44,3 +44,5 @@ next-env.d.ts
 .idea/
 /playwright-report/
 /test-results/
+/supabase/.temp/
+/supabase/.branches/

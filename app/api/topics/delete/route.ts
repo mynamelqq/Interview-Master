@@ -1,4 +1,6 @@
 import { visualAdmin } from "@/lib/visual-auth";
+import { qiniu, qiniuEnabled } from "@/lib/qiniu";
+import { diagramPath } from "@/lib/diagram-path";
 
 export const maxDuration = 60;
 
@@ -36,7 +38,14 @@ export async function POST(request: Request) {
   if (!deleted) return Response.json({ error: "专题未能删除，请刷新后重试；确认已执行管理员删除策略迁移" }, { status: 403 });
 
   let cleanupWarning: string | undefined;
-  const paths = [...storagePaths];
+  const keys = [...storagePaths].filter(path => diagramPath(path));
+  if (qiniuEnabled()) {
+    for (let start = 0; start < keys.length; start += 8) {
+      const results = await Promise.allSettled(keys.slice(start, start + 8).map(path => qiniu("DELETE", path)));
+      if (results.some(result => result.status === "rejected")) cleanupWarning = "专题已删除，但部分七牛文件清理失败";
+    }
+  } else if (keys.some(path => path.endsWith(".q.webp"))) cleanupWarning = "专题已删除，未配置七牛清理";
+  const paths = [...storagePaths].filter(path => !path.endsWith(".q.webp"));
   for (let start = 0; start < paths.length; start += 100) {
     const { error } = await db.storage.from("knowledge-visuals").remove(paths.slice(start, start + 100));
     if (error) cleanupWarning = `专题已删除，但部分图片文件清理失败：${error.message}`;

@@ -1,4 +1,5 @@
 import { diagramPath } from "@/lib/diagram-path";
+import { qiniu, qiniuEnabled } from "@/lib/qiniu";
 
 // Only public, versioned objects. Never forward cookies or authorization.
 export async function GET(
@@ -14,7 +15,11 @@ export async function GET(
     "/storage/v1/object/public/knowledge-visuals/" + path,
     base,
   );
-  const upstream = await fetch(url, {
+  const mirror = qiniuEnabled() ? await qiniu("GET", path).catch(() => null) : null;
+  if (mirror && !mirror.ok) await mirror.body?.cancel();
+  if (!mirror?.ok && path.endsWith(".q.webp"))
+    return new Response(null, { status: mirror?.status === 404 ? 404 : 502 });
+  const upstream = mirror?.ok ? mirror : await fetch(url, {
     redirect: "error",
     cache: "no-store",
     signal: AbortSignal.timeout(30000),
